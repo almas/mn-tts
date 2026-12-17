@@ -176,9 +176,10 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-def split_sentences(text: str, max_chars: int = 220) -> list[str]:
-    """Split on sentence ends, then on commas for very long sentences."""
-    parts = re.split(r"(?<=[.!?…;])\s+|\n+", text)
+def split_sentences(text: str, max_chars: int = 1000) -> list[str]:
+    """Split only on sentence ends (a cut inside a sentence is heard as a pause); a run-on longer than
+    max_chars is cut at its last comma, so the model's input stays bounded."""
+    parts = re.split(r"(?<=[.!?…])\s+|\n+", text)
     out = []
     for p in parts:
         p = p.strip()

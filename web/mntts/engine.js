@@ -20,7 +20,6 @@ const MODEL_MB = Math.round((SIZES.model + SIZES.wasm) / 1e6);
 // Parallel synthesis: phones get 2 workers, computers 3 (each holds its own copy of the model).
 const MOBILE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && screen.width < 900);
 const WORKERS = Math.max(1, Math.min(MOBILE ? 2 : 3, Math.floor((navigator.hardwareConcurrency || 2) / 2)));
-const CHUNK = 140; // shorter pieces start sooner and spread better over the workers
 
 // ---------- downloads (Cache Storage, with progress) ----------
 async function cached(url) {
@@ -116,13 +115,7 @@ export function textOf(el) {
 // ---------- text → pieces ----------
 async function pieces(text) {
   const lex = /[A-Za-z]/.test(text) ? await lexicon() : null;
-  const out = splitSentences(normalize(text, lex), CHUNK);
-  // a short first piece: the first sound comes sooner
-  if (out.length && out[0].length > 70) {
-    const s = out[0], cut = Math.max(s.lastIndexOf(",", 60), s.lastIndexOf(" ", 60));
-    if (cut > 25) out.splice(0, 1, s.slice(0, cut + 1).trim(), s.slice(cut + 1).trim());
-  }
-  return out;
+  return splitSentences(normalize(text, lex)); // whole sentences: no pause inside one
 }
 const GAP = 0.25; // seconds between pieces
 function leveled(wav) { // the model's loudness varies: bring each piece to the same peak
@@ -421,7 +414,7 @@ function settings(state) {
     bar.querySelector(".spd").onclick = (e) => { e.stopPropagation(); panel(); };
     let saved = null; try { saved = JSON.parse(localStorage.getItem(POS_KEY) || "null"); } catch {}
     if (saved) place(saved[0] * innerWidth, saved[1] * innerHeight);
-    else { const r = bar.getBoundingClientRect(); place((innerWidth - r.width) / 2, innerHeight - r.height - 96); }
+    else { const r = bar.getBoundingClientRect(); place(14, innerHeight - r.height - 84); } // where the page's speaker button is
     // drag by any part that is not a button
     bar.addEventListener("pointerdown", (e) => {
       if (e.target.closest("button")) return;
@@ -487,7 +480,7 @@ function show(btn, state) {
   if (tx) tx.textContent = LABEL[state]; else if (!ic) btn.textContent = ICON[state] + " " + LABEL[state];
   btn.setAttribute("aria-pressed", state === "playing" ? "true" : "false");
   const stop = btn.nextElementSibling?.classList.contains("mntts-stop") ? btn.nextElementSibling : null;
-  if (state === "playing" || state === "paused") {
+  if ((state === "playing" || state === "paused") && !btn.hasAttribute("data-no-stop")) { // the mini player has one too
     if (!stop) {
       const s = document.createElement("button"); s.type = "button"; s.className = btn.className + " mntts-stop";
       s.title = s.ariaLabel = "Зогсоох"; s.textContent = "⏹"; s.onclick = () => players.get(btn)?.stop();

@@ -1,0 +1,100 @@
+"""CPU TTS service for the blog (runs on the blog server, no GPU): POST /synth {"text"} -> 16-bit mono WAV.
+
+For readers whose devices are too slow to make a post's audio themselves. The audio is made the way the
+browser engine (web/mntts/engine.js) makes it, with the same ONNX model and tokens.json, the same text
+normalizer (tts/textnorm.py, kept equal to mn-text.js by tools/test_web_text.*), whole sentences, pace 0.75,
+each sentence at peak 0.9 and 0.25 s between sentences. The blog stores the result, so each post version is
+made once. One request at a time; the unit runs it at low CPU priority.
+
+  TTS_MODEL=/opt/mnvoice/tts/v1/model.int8.onnx TTS_THREADS=4 python3 tts_cpu.py   (127.0.0.1:7864)
+  python3 tts_cpu.py --bench "text"   speed check
+"""
+import io, json, os, sys, threading, time, wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import numpy as np
+import onnxruntime as ort
+
+HERE = Path(__file__).resolve().parent
+for p in (HERE / "tts", HERE.parent / "tts"):  # deployed next to it, or in the repo
+    if (p / "textnorm.py").exists():
+        sys.path.insert(0, str(p))
+from textnorm import normalize, split_sentences
+
+PACE, GAP, PEAK = 0.75, 0.25, 0.9  # keep in step with engine.js
+MODEL = os.environ.get("TTS_MODEL", str(HERE.parent / "models/tts-web/model.int8.onnx"))
+META = json.load(open(os.environ.get("TTS_META", str(Path(MODEL).with_name("tokens.json"))), encoding="utf-8"))
+opt = ort.SessionOptions()
+opt.intra_op_num_threads = int(os.environ.get("TTS_THREADS", "4"))
+opt.inter_op_num_threads = 1
+opt.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+sess = ort.InferenceSession(MODEL, opt, providers=["CPUExecutionProvider"])
+SID = META["speakers"][META["default_speaker"]]
+NOISE, _, NOISE_W = META["scales"]
+SR = META["sample_rate"]
+lock = threading.Lock()
+
+
+def to_ids(sentence: str) -> list[int]:  # = toIds in mn-text.js
+    s = " ".join(sentence.lower().split())
+    ids = [META["blank_id"]]
+    for c in s:
+        i = META["vocab"].get(c)
+        if i is not None and not c.startswith("<"):
+            ids += [i, META["blank_id"]]
+    return ids
+
+
+def synth(sentence: str) -> np.ndarray:
+    ids = to_ids(sentence)
+    if len(ids) < 3:
+        return np.zeros(0, np.float32)
+    out = sess.run(None, {"input": np.array([ids], np.int64), "input_lengths": np.array([len(ids)], np.int64),
+                          "scales": np.array([NOISE, 1 / PACE, NOISE_W], np.float32), "sid": np.array([SID], np.int64)})
+    return out[0].reshape(-1).astype(np.float32)
+
+
+def render(text: str) -> bytes:
+    gap = np.zeros(int(SR * GAP), np.float32)
+    parts = []
+    for s in split_sentences(normalize(text)):
+        w = synth(s)
+        if len(w):
+            peak = float(np.abs(w).max())
+            parts += [w * (PEAK / peak) if peak > 0 else w, gap]
+    wav = np.concatenate(parts) if parts else np.zeros(0, np.float32)
+    pcm = (np.clip(wav, -1, 1) * 32767).astype("<i2").tobytes()
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as f:
+        f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR); f.writeframes(pcm)
+    return buf.getvalue()
+
+
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/synth":
+            return self.send_error(404)
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            text = json.loads(self.rfile.read(min(n, 2 << 20)))["text"]
+            assert isinstance(text, str) and text.strip() and len(text) <= 200_000
+        except Exception:
+            return self.send_error(400)
+        with lock:
+            body = render(text)
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/wav"); self.send_header("Content-Length", str(len(body)))
+        self.end_headers(); self.wfile.write(body)
+
+    def log_message(self, fmt, *a):
+        sys.stderr.write("tts %s\n" % (fmt % a))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--bench":
+        t = time.time(); wav = render(sys.argv[2]); dt = time.time() - t
+        sec = (len(wav) - 44) / 2 / SR
+        print(f"{sec:.1f} s audio in {dt:.1f} s: RTF {dt / sec:.2f} (threads {opt.intra_op_num_threads}, {Path(MODEL).name})")
+        sys.exit()
+    ThreadingHTTPServer((os.environ.get("TTS_HOST", "127.0.0.1"), int(os.environ.get("TTS_PORT", "7864"))), H).serve_forever()

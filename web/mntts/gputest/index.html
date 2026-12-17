@@ -1,0 +1,62 @@
+<!doctype html><html lang="mn"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Дуу хоолой — төхөөрөмжийн хурд</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:16px}button{font:inherit;padding:12px 14px;margin:4px 0;border-radius:10px;border:1px solid #9998;width:100%;text-align:left}pre{white-space:pre-wrap;background:#8881;padding:10px;border-radius:8px;font-size:14px}</style>
+<h2>Төхөөрөмжийн хурд (TTS)</h2>
+<p>Нэг удаад нэгийг дарна уу. «RTF» бага байх тусам хурдан (1-ээс бага = уншихаас хурдан).</p>
+<button id="eng">1. Одоогийн уншигч (CPU, бүх worker) — 40 МБ</button>
+<button data-ep="wasm" data-m="int8">1b. CPU, нэг thread, int8 (харьцуулах)</button>
+<button data-ep="webgpu" data-m="fp32">2. GPU (WebGPU), fp32 — 121 МБ татна</button>
+<button data-ep="webgpu" data-m="int8">3. GPU (WebGPU), int8 — 40 МБ</button>
+<pre id="o"></pre>
+<script type="module">
+import { normalize, splitSentences, toIds } from "./mn-text.js";
+const o = document.getElementById("o"), log = s => (o.textContent += s + "\n");
+log(`CPU threads: ${navigator.hardwareConcurrency}, memory: ${navigator.deviceMemory ?? "?"} GB, WebGPU: ${"gpu" in navigator ? "API бий" : "алга"}`);
+if (navigator.gpu) { const a = await navigator.gpu.requestAdapter().catch(() => null);
+  log("GPU adapter: " + (a ? `${a.info?.vendor || "?"} ${a.info?.architecture || ""} ${a.info?.description || ""} f16=${a.features.has("shader-f16")}` : "алга")); }
+const TEXT = "Монгол Улсын нийслэл Улаанбаатар хотод өнөөдөр цаг агаар хүйтэн байна, маргааш цас орно гэж цаг уурын алба мэдээлсэн. Иргэд дулаан хувцаслаж, замын хөдөлгөөнд болгоомжтой оролцохыг анхааруулж байна.";
+let ort = null, busy = false;
+document.getElementById("eng").onclick = async () => { // the engine the blog uses: all its CPU workers
+  if (busy) return; busy = true; log("\n▶ " + document.getElementById("eng").textContent);
+  try {
+    const tts = await import("../mntts.js");
+    for (const run of [1, 2, 3]) {
+      const t = performance.now(), blob = await tts.render(TEXT), dt = (performance.now() - t) / 1000;
+      const aud = (blob.size - 44) / 2 / 22050;
+      log(`  ${run}: ${aud.toFixed(1)} с дуу ${dt.toFixed(1)} с-д → RTF ${(dt / aud).toFixed(2)}${run === 1 ? " (татах, ачаалах орсон)" : ""}`);
+    }
+  } catch (e) { log("АЛДАА: " + (e?.message || e)); }
+  busy = false;
+};
+for (const b of document.querySelectorAll("button[data-ep]")) b.onclick = async () => {
+  if (busy) return; busy = true;
+  const ep = b.dataset.ep, m = b.dataset.m;
+  log(`\n▶ ${b.textContent}`);
+  try {
+    ort ??= await import("./ort.webgpu.bundle.min.mjs");
+    ort.env.wasm.numThreads = 1;
+    const meta = await (await fetch("../v1/tokens.json")).json();
+    let t = performance.now();
+    const model = new Uint8Array(await (await fetch(m === "fp32" ? "../v1/model.onnx" : "../v1/model.int8.onnx")).arrayBuffer());
+    log(`татсан: ${((performance.now() - t) / 1000).toFixed(1)} с`);
+    t = performance.now();
+    const s = await ort.InferenceSession.create(model, { executionProviders: [ep], graphOptimizationLevel: "all" });
+    log(`ачаалсан: ${((performance.now() - t) / 1000).toFixed(1)} с`);
+    for (const run of [1, 2, 3]) {
+      let aud = 0; t = performance.now();
+      for (const sent of splitSentences(normalize(TEXT))) {
+        const ids = toIds(sent, meta), n = ids.length;
+        const out = await s.run({ input: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, n]),
+          input_lengths: new ort.Tensor("int64", BigInt64Array.of(BigInt(n)), [1]),
+          scales: new ort.Tensor("float32", Float32Array.from([0.3, 1 / 0.75, 0.3]), [3]),
+          sid: new ort.Tensor("int64", BigInt64Array.of(BigInt(meta.speakers[meta.default_speaker])), [1]) });
+        aud += out.output.data.length / meta.sample_rate;
+      }
+      const dt = (performance.now() - t) / 1000;
+      log(`  ${run}: ${aud.toFixed(1)} с дуу ${dt.toFixed(1)} с-д → RTF ${(dt / aud).toFixed(2)}`);
+    }
+    await s.release?.();
+  } catch (e) { log("АЛДАА: " + (e?.message || e)); }
+  busy = false;
+};
+</script>

@@ -181,9 +181,11 @@ export function normalize(text, lex = null) {
   return t.replace(/\s+/g, " ").trim();
 }
 
-export function splitSentences(text, maxChars = 220) {
+// Only at sentence ends (a cut inside a sentence is heard as a pause); a run-on longer than maxChars is cut
+// at its last comma, so the model's input stays bounded.
+export function splitSentences(text, maxChars = 1000) {
   const out = [];
-  for (let p of text.split(/(?<=[.!?…;])\s+|\n+/)) {
+  for (let p of text.split(/(?<=[.!?…])\s+|\n+/)) {
     p = p.trim();
     while (p.length > maxChars) {
       let cut = Math.max(p.lastIndexOf(",", maxChars - 1), p.lastIndexOf(" ", maxChars - 1));
