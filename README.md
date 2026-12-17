@@ -61,7 +61,10 @@ abbreviations, acronyms (УИХ → у и хэ) and Latin words. Long text is sp
 into sentences. English words are read through CMUdict mapped to Cyrillic
 (Facebook → фэйсбүүк, ChatGPT → чат жи пи ти). Sampling noise is lowered
 (VITS: `VITS_NOISE`/`VITS_NOISE_W` 0.3/0.3, CER 29.5% → 19.3%; MMS: `MMS_NOISE`/`MMS_NOISE_W`
-0.4/0.5, 15.3% → 11.6%). `MN_TTS_VITS_CKPT` selects a fine-tuned checkpoint.
+0.4/0.5, 15.3% → 11.6%). The VITS weights are fine-tuned on Common Voice 24 (CC0,
+23 speakers, ~25 h): round-trip CER over 4 voices × 60 sentences is 16.1%
+(round 1, 3 voices: 20.7%; base model: ~41%). If `models/vits_round2_best.pth`
+exists it is used; `MN_TTS_VITS_CKPT` selects another checkpoint.
 
 **OCR.** A vertical column rotated 90° counter-clockwise reads left-to-right,
 exactly as the font shapes text horizontally, so the recognizer is a horizontal

@@ -17,7 +17,8 @@ from textnorm import normalize, split_sentences
 ROOT = Path(__file__).resolve().parent.parent
 BASE_VITS = ROOT / "models/Bokhbat__mongolian-vits-tts"
 VITS_DIR = Path(os.environ.get("MN_TTS_VITS", BASE_VITS))
-VITS_CKPT = Path(os.environ.get("MN_TTS_VITS_CKPT", VITS_DIR / "best_model.pth"))
+FT_CKPT = ROOT / "models/vits_round2_best.pth"  # CV-24 fine-tune (CER 16.1% vs base 41%)
+VITS_CKPT = Path(os.environ.get("MN_TTS_VITS_CKPT") or (FT_CKPT if FT_CKPT.exists() and "MN_TTS_VITS" not in os.environ else VITS_DIR / "best_model.pth"))
 MMS_DIR = ROOT / "models/facebook__mms-tts-mon"
 DEFAULT_SPEAKER = os.environ.get("MN_TTS_SPEAKER", "spk_0115")  # clearest by round-trip CER
 
