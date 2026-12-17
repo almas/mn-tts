@@ -266,13 +266,16 @@ class StreamPlayer {
         const t = performance.now(), w = await synth(this.sents[i], this.opts);
         lat += (performance.now() - t) / 1000; aud += w.length / this.sr; return w;
       })());
-      for (let i = 0; i < n; i++) {
+      const missing = (from) => { for (let k = from; k < n; k++) if (!(k in ready)) return k; return -1; };
+      for (;;) {
         // stopped: stop working (the recording is stored only when one is read to the end)
         if (this.state === "stopped") return false;
+        let i = missing(this.started ? this.next : 0);
+        if (i < 0) i = missing(0); // pieces skipped by a seek forward
+        if (i < 0) break;
         // playing (or paused): stay at most LEAD seconds ahead of the listener
-        while (this.started && this.state !== "stopped" && this.lead(ready, i) > LEAD) await this.tick(3000);
-        if (this.state === "stopped") return false;
-        for (let j = i; j < Math.min(n, i + ahead); j++) job(j);
+        if (this.started && i >= this.next && this.lead(ready, i) > LEAD) { await this.tick(3000); continue; }
+        for (let j = i, c = 0; j < n && c < ahead; j++) if (!(j in ready)) { job(j); c++; }
         const raw = await jobs[i]; jobs[i] = null;
         ready[i] = raw.length ? toI16(leveled(raw)) : null;
         doneChars += this.sents[i].length; doneSec += raw.length / this.sr + GAP; stats.made = doneSec;
@@ -282,6 +285,7 @@ class StreamPlayer {
     })();
     synthAll.then(() => { stats.real = doneSec / ((performance.now() - t0) / 1000); });
     synthAll.then(ok => { if (ok) this.opts.onAudio?.(wavBlob(ready.filter(Boolean), this.sr)); }, e => { this.err = e; }).finally(wake);
+    this.ready = ready; this.wake = wake;
     const total = this.sents.reduce((s, x) => s + x.length, 0);
     // wait until playing cannot overtake synthesis: buffered >= rest * (1/speed - 1), with a margin
     for (;;) {
@@ -308,29 +312,62 @@ class StreamPlayer {
     this.onWait?.(1);
     stats.wait = (performance.now() - t0) / 1000;
     this.when = this.ctx.currentTime + 0.05;
-    this.started = true; this.next = 0;
+    this.started = true; this.next = 0; this.seeks = 0;
     this.set("playing");
-    for (let i = 0; i < n && this.state !== "stopped"; i++) {
-      while (!(i in ready)) { if (this.err) throw this.err; await next(); }
-      if (this.state === "stopped") break;
+    for (;;) {
+      if (this.state === "stopped") return;
+      const i = this.next, seeks = this.seeks;
+      if (i >= n) { // all queued: done when heard, unless a seek moves back
+        if (this.when - this.ctx.currentTime <= 0) break;
+        await Promise.race([next(), new Promise(r => setTimeout(r, 200))]); continue;
+      }
+      if (!(i in ready)) { if (this.err) throw this.err; this.waiting = true; await next(); continue; } // after a seek forward
+      this.next = i + 1; this.waiting = false;
       const wav = ready[i];
       if (!wav) continue;
       const buf = this.ctx.createBuffer(1, wav.length, this.sr); buf.getChannelData(0).set(toF32(wav));
-      this.next = i + 1;
       const src = this.ctx.createBufferSource(); src.buffer = buf; src.connect(this.out);
       const r = rate(); src.playbackRate.value = r;
       const late = this.ctx.currentTime + 0.02 - this.when; // > 0: the reading stopped and waited
-      if (late > 0 && i > 0) { stats.stalls++; stats.stalled += late; }
+      if (late > 0 && i > 0 && !this.jumped) { stats.stalls++; stats.stalled += late; }
+      this.jumped = false;
       this.when = Math.max(this.when, this.ctx.currentTime + 0.02);
+      Object.assign(src, { k: i, at: this.when, r });
       src.start(this.when); this.when += (buf.duration + GAP) / r;
       this.sources = this.sources.filter(x => x.ended !== true).concat(src); src.onended = () => { src.ended = true; this.wakeTick?.(); };
       // Queue only a little while the page is visible, so a new speed is heard soon. With the screen off,
       // timers barely run: then queue all that is ready, so the reading does not stop.
-      while (this.state !== "stopped" && !document.hidden && this.when - this.ctx.currentTime > 3) await new Promise(r => setTimeout(r, 200));
+      while (this.state !== "stopped" && this.seeks === seeks && !document.hidden && this.when - this.ctx.currentTime > 3) await new Promise(r => setTimeout(r, 200));
     }
-    if (this.state === "stopped") return;
-    const left = this.when - this.ctx.currentTime;
-    setTimeout(() => { if (this.state !== "stopped") this.stop(); }, Math.max(0, left * 1000));
+    if (this.state !== "stopped") this.stop();
+  }
+  // seconds of the recording: the pieces made, and a guess for the others (letters as in those made)
+  len(k) {
+    const w = this.ready?.[k];
+    if (w !== undefined) return w ? w.length / this.sr + GAP : 0;
+    let sec = 0, ch = 0;
+    this.ready?.forEach((x, j) => { if (x !== undefined) { sec += x ? x.length / this.sr + GAP : 0; ch += this.sents[j].length; } });
+    return this.sents[k].length * (ch ? sec / ch : 1 / 13);
+  }
+  progress() {
+    if (!this.sents) return { pos: 0, dur: 1, approx: true };
+    let dur = 0, approx = false; const starts = [];
+    for (let k = 0; k < this.sents.length; k++) { starts.push(dur); dur += this.len(k); if (!(k in (this.ready || []))) approx = true; }
+    const now = this.ctx.currentTime;
+    const src = this.sources.filter(x => !x.ended && x.at <= now).pop(); // the piece being heard
+    const pos = src ? starts[src.k] + (now - src.at) * src.r : starts[Math.min(this.next, starts.length - 1)] || 0;
+    return { pos: Math.min(pos, dur), dur, approx, starts };
+  }
+  seek(dt) { this.seekTo(this.progress().pos + dt); }
+  // to the sentence at t seconds: what is queued is dropped; a part not made yet is made first
+  seekTo(t) {
+    if (!this.started || this.state === "stopped") return;
+    const { starts } = this.progress();
+    let k = 0; while (k + 1 < starts.length && starts[k + 1] <= t) k++;
+    this.sources.forEach(s => { s.onended = null; s.ended = true; try { s.stop(); } catch {} });
+    this.sources = []; this.next = k; this.seeks++; this.jumped = true;
+    this.when = this.ctx.currentTime + 0.05;
+    this.wake?.(); this.wakeTick?.();
   }
   // seconds made but not heard yet: queued in the audio context, plus pieces ready but not queued
   lead(ready, upto) {
@@ -358,9 +395,12 @@ class FilePlayer {
     if (this.state === "stopped") return;
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = typeof src === "string" ? null : URL.createObjectURL(src);
-    this.audio.src = this.url || src;
+    this.audio.src = this.src = this.url || src;
+    this.base = 0; // a live recording started from a later point (seek): the seconds before it
+    this.live = typeof src === "string" && /\/tts\/live\?/.test(src);
     this.audio.onended = () => this.stop();
-    this.audio.preservesPitch = true; this.audio.playbackRate = rate();
+    this.audio.onwaiting = () => { this.waiting = true; }; this.audio.onplaying = () => { this.waiting = false; };
+    this.audio.preservesPitch = true; this.audio.playbackRate = this.audio.defaultPlaybackRate = rate();
     this.audio.onerror = () => { if (this.state !== "stopped") { this.stop(); this.failed?.(); } };
     await this.audio.play();
     if (this.state !== "stopped") this.set("playing");
@@ -368,8 +408,23 @@ class FilePlayer {
   set(s) { this.state = s; this.onState?.(s); }
   pause() { if (this.state === "playing") { this.audio.pause(); this.set("paused"); } }
   resume() { if (this.state === "paused") { this.audio.play(); this.set("playing"); } }
-  setRate(r) { this.audio.playbackRate = r; }
-  seek(dt) { const a = this.audio; if (isFinite(a.duration)) a.currentTime = Math.max(0, Math.min(a.duration - 0.1, a.currentTime + dt)); }
+  setRate(r) { this.audio.playbackRate = this.audio.defaultPlaybackRate = r; }
+  // where the reading is and how long it is (seconds of the recording); approx: the length is a guess
+  progress() {
+    const a = this.audio, pos = this.base + (a.currentTime || 0);
+    if (isFinite(a.duration) && a.duration > 0) return { pos, dur: this.base + a.duration, approx: false };
+    return { pos, dur: Math.max(this.est || 0, pos + 1), approx: true }; // a live recording, still being made
+  }
+  seek(dt) { this.seekTo(this.progress().pos + dt); }
+  seekTo(t) {
+    const a = this.audio, { dur, approx } = this.progress();
+    t = Math.max(0, approx ? t : Math.min(dur - 0.1, t));
+    if (!this.live || (this.base === 0 && isFinite(a.duration))) { a.currentTime = t; return; } // a whole file
+    // a recording being made has no length to seek in: ask the server for it from that point, at most to
+    // where it is made (further would be silent until then)
+    const go = (t) => { this.base = t; a.src = this.src + "&at=" + Math.round(t * 4000); if (this.state === "playing") a.play().catch(() => {}); };
+    fetch(this.src + "&made=1").then(r => r.json()).then(m => go(m.done ? Math.min(t, m.sec) : Math.min(t, Math.max(0, m.sec - 2))), () => go(t));
+  }
   stop() {
     if (this.state === "stopped") return;
     this.set("stopped"); this.audio.pause(); this.audio.removeAttribute("src"); this.audio.load();
@@ -503,6 +558,10 @@ opacity:.75;transition:opacity .2s}.mntts-bar2:hover,.mntts-bar2:active,.mntts-b
 .mntts-bar2 .spd{width:auto;min-width:46px;padding:0 9px;border-radius:19px;gap:4px;font-size:13.5px}
 .mntts-bar2 .spd svg{width:16px;height:16px}
 .mntts-bar2.drag{cursor:grabbing}
+.mntts-bar2{flex-wrap:wrap;border-radius:24px;max-width:calc(100vw - 16px)}
+.mntts-bar2 .line{flex:1 0 100%;display:flex;align-items:center;gap:7px;padding:2px 6px 3px 10px;font:600 12px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.mntts-bar2 .line input{flex:1;min-width:0;height:22px;margin:0;accent-color:#fff;cursor:pointer;touch-action:none}
+.mntts-bar2 .line span{opacity:.9;white-space:nowrap}
 .mntts-set{position:fixed;z-index:61;margin:0;border:0;border-radius:14px;padding:14px 14px 10px;
 width:min(300px,calc(100vw - 20px));background:var(--bg,#fff);color:var(--fg,#222);box-shadow:0 8px 30px #0005;font:15px/1.4 system-ui,sans-serif}
 .mntts-set b{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--soft,#666);font-weight:600;margin:2px 0 8px}
@@ -537,17 +596,19 @@ function settings(state) {
   if (!bar) {
     bar = document.createElement("div"); bar.className = "mntts-bar2"; bar.setAttribute("role", "toolbar"); bar.ariaLabel = "Чанга уншигч";
     bar.innerHTML = `<span class="grip" title="Чирж зөөх">${IC.grip}</span><span class="who" title="Чанга уншигч">${IC.speaker}<span>Уншиж байна</span></span>
-<button type="button" class="pp"></button><button type="button" class="spd" title="Унших хурд">${IC.gauge}<span></span></button><button type="button" class="st" title="Зогсоох" aria-label="Зогсоох">${IC.stop}</button>`;
+<button type="button" class="pp"></button><button type="button" class="spd" title="Унших хурд">${IC.gauge}<span></span></button><button type="button" class="st" title="Зогсоох" aria-label="Зогсоох">${IC.stop}</button>
+<div class="line"><span class="t0">0:00</span><input type="range" class="sk" min="0" max="1000" value="0" step="1" aria-label="Хаанаас унших"><span class="t1"></span></div>`;
     document.body.append(bar);
     bar.querySelector(".pp").onclick = () => current?.state === "playing" ? current.pause() : current?.resume();
     bar.querySelector(".st").onclick = () => current?.stop();
+    line(bar);
     bar.querySelector(".spd").onclick = (e) => { e.stopPropagation(); panel(); };
     let saved = null; try { saved = JSON.parse(localStorage.getItem(POS_KEY) || "null"); } catch {}
     if (saved) place(saved[0] * innerWidth, saved[1] * innerHeight);
     else { const r = bar.getBoundingClientRect(); place(14, innerHeight - r.height - 84); } // where the page's speaker button is
     // drag by any part that is not a button
     bar.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("button")) return;
+      if (e.target.closest("button,input")) return;
       e.preventDefault(); bar.setPointerCapture(e.pointerId); bar.classList.add("drag");
       document.querySelector(".mntts-set")?.remove();
       const r = bar.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
@@ -566,14 +627,36 @@ function settings(state) {
   bar.querySelector(".who span").textContent = state === "playing" ? "Уншиж байна" : "Түр зогссон";
   bar.querySelector(".spd span").textContent = rate() + "×";
 }
+// the seek line: where the reading is; slide it to read from anywhere
+const clock = (t) => { t = Math.max(0, Math.round(t)); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
+function line(b) {
+  const sk = b.querySelector(".sk"), t0 = b.querySelector(".t0"), t1 = b.querySelector(".t1");
+  let held = false;
+  const at = () => { const p = current?.progress?.(); return p ? (+sk.value / 1000) * p.dur : 0; };
+  sk.addEventListener("input", () => { held = true; t0.textContent = clock(at()); });
+  sk.addEventListener("change", () => { const t = at(); held = false; current?.seekTo?.(t); });
+  sk.addEventListener("pointerdown", (e) => e.stopPropagation());
+  const tick = () => {
+    if (!b.isConnected) return;
+    const p = current?.progress?.();
+    if (p && !held) {
+      sk.value = String(Math.round((p.pos / p.dur) * 1000));
+      t0.textContent = clock(p.pos); t1.textContent = (p.approx ? "≈" : "") + clock(p.dur);
+    }
+    const who = b.querySelector(".who span"), w = current?.waiting && current.state === "playing" ? "Бэлдэж байна…" : current?.state === "paused" ? "Түр зогссон" : "Уншиж байна";
+    if (who.textContent !== w) who.textContent = w;
+    setTimeout(tick, 250);
+  };
+  tick();
+}
 function panel() {
   const old = document.querySelector(".mntts-set");
   if (old) return old.remove();
   const d = document.createElement("div"); d.className = "mntts-set"; d.setAttribute("role", "dialog"); d.ariaLabel = "Уншлагын тохиргоо";
-  const p = current, file = p instanceof FilePlayer;
+  const p = current, file = !!p?.seek;
   d.innerHTML = `<b>${IC.gauge.replace("<svg", '<svg width="16" height="16"')} Унших хурд</b><div class="mntts-row mntts-rates"></div>` +
     (file ? `<b>${IC.back.replace("<svg", '<svg width="16" height="16"')} Гүйлгэх</b><div class="mntts-row"><button type="button" data-seek="-10">« 10 сек</button><button type="button" data-seek="10">10 сек »</button></div>` : "") +
-    `<small>${file ? "Хурд таны төхөөрөмжид хадгалагдана." : "Дуу бэлэн болтол хурд өөрчлөхөд хоолой бага зэрэг өндөр, нам болно."}</small>`;
+    `<small>${p instanceof FilePlayer ? "Хурд таны төхөөрөмжид хадгалагдана." : "Дуу бэлэн болтол хурд өөрчлөхөд хоолой бага зэрэг өндөр, нам болно."}</small>`;
   const row = d.querySelector(".mntts-rates");
   const mark = () => {
     row.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.rate === rate())));
@@ -631,6 +714,7 @@ function session(state) {
     const act = (a, f) => { try { ms.setActionHandler(a, f); } catch {} };
     act("pause", () => current?.pause()); act("play", () => current?.resume()); act("stop", () => current?.stop());
     act("seekbackward", () => current?.seek?.(-10)); act("seekforward", () => current?.seek?.(10));
+    act("seekto", (d) => current?.seekTo?.(d.seekTime));
   } catch {}
 }
 /**
@@ -654,6 +738,7 @@ export async function toggle(btn, getText, opts = {}) {
     if (opts.make) { // the server makes the recording (phones: no voice on the device, it drains the battery)
       const fp = set(new FilePlayer(onState));
       fp.unlock(); // inside the click: the phone then lets it play once the file is ready
+      try { const t = (typeof getText === "function" ? getText() : getText) || ""; fp.est = (t.match(/\p{L}/gu) || []).length / 13 + (t.match(/[.!?…\n]+/g) || []).length * GAP; } catch {}
       const pop = popup("server", btn);
       pop.onCancel = () => fp.stop();
       try { // the popup stays until the sound starts (a live recording: its first sentence)
