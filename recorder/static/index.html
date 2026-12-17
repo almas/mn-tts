@@ -41,6 +41,11 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .welcome-back button{display:block;width:100%;font-size:20px;font-weight:700;min-height:60px;margin-top:16px}
 #s-welcome.returning details.login{margin-top:40px}
 #s-welcome.returning details.login summary{font-weight:400;color:var(--mut);font-size:15px}
+.mine{list-style:none;margin:10px 0;padding:0}.mine li{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #9aa6b233}
+.mine .t{flex:1;font-size:15.5px;line-height:1.4}.mine .t small{display:block;color:var(--mut);font-size:13px}
+.mine button{min-height:44px;padding:8px 12px;flex:none}.play{min-width:52px}
+.play.on{background:var(--pri);color:#fff}
+.auto{font-weight:400;font-size:15px;margin:12px 0 0}
 .steps{display:flex;gap:6px;margin-bottom:6px}.steps i{flex:1;height:4px;border-radius:4px;background:#9aa6b244}.steps i.on{background:var(--pri)}
 </style>
 </head>
@@ -115,16 +120,28 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <button class="rec" id="r-btn" onclick="toggleRec()">● Бичих</button>
     <p class="status" id="r-status">Товчийг дараад уншаад, дуусмагц дахин дарна уу.</p>
     <div id="r-after" class="row hide">
-      <button onclick="playLast()">▶ Сонсох</button>
+      <button class="play" id="r-play" onclick="playLast(this)">▶ Сонсох</button>
       <button id="r-force" class="hide" onclick="forceSave()">Ингээд хадгалах</button>
+      <button id="r-next" class="pri hide" onclick="move(1)">Дараах ▶</button>
     </div>
+    <label class="chk auto"><input type="checkbox" id="r-auto"> Хадгалсны дараа шууд дараагийн өгүүлбэр рүү шилжих</label>
     <div class="row" style="margin-top:10px">
       <button class="small" onclick="move(-1)">◀ Өмнөх</button>
       <button class="small" onclick="toggleEdit()">✎ Текст засах</button>
       <button class="small" onclick="skip()">Алгасах ▶</button>
     </div>
     <p class="mut" style="margin-top:14px">Компьютер дээр: <b>Space</b> — бичих/зогсоох, <b>→</b> — дараах.</p>
-    <div class="row"><button class="small" onclick="finish()">Өнөөдөртөө дуусгах</button></div>
+    <div class="row"><button class="small" onclick="showMine()">🎧 Миний бичлэгүүдийг сонсох</button><button class="small" onclick="finish()">Өнөөдөртөө дуусгах</button></div>
+  </section>
+
+  <!-- my recordings: listen and check -->
+  <section id="s-mine" class="card hide">
+    <h2>🎧 Миний бичлэгүүд</h2>
+    <p class="mut">Сүүлд бичсэн нь эхэнд. ▶ дарж сонсоод, муу болсон бол «Дахин» дарж шинээр бичнэ үү.</p>
+    <ul class="mine" id="m-list"></ul>
+    <p class="mut" id="m-empty"></p>
+    <div class="row"><button class="small hide" id="m-more" onclick="moreMine()">Цааш үзэх</button></div>
+    <div class="row" style="margin-top:10px"><button class="pri" onclick="go('record')">◀ Бичлэг рүү буцах</button></div>
   </section>
 
   <!-- 6. done -->
@@ -143,14 +160,15 @@ const S = { token: null, me: null, idx: 0, total: 0, cur: null, rec: false, chun
             analyser: null, stream: null, lastBlob: null, lastText: "", sessionStart: Date.now(), lastBreak: Date.now(), consentVersion: "cc0-v1" };
 const ISSUE = { too_short: "Хэт богино байна", too_long: "Хэт урт байна", clipping: "Хэт чанга — утсаа арай холдуулаарай",
   too_quiet: "Хэт сул — ойртож, арай чанга уншаарай", noisy: "Орчны дуу чимээ их байна", mismatch: "Текстээс зөрүүтэй уншсан байж магадгүй" };
-const ORDER = ["welcome", "consent", "profile", "mic", "record", "done"];
+const ORDER = ["welcome", "consent", "profile", "mic", "record", "done", "mine"];
 
-function go(name) {
+function go(name, at) {
+  stopPlay();
   for (const n of ORDER) $("s-" + n).classList.toggle("hide", n !== name);
   const k = Math.min(3, Math.max(0, ORDER.indexOf(name) - 1));
   [...$("steps").children].forEach((e, i) => e.classList.toggle("on", i <= k));
-  $("steps").classList.toggle("hide", name === "welcome" || name === "done");
-  if (name === "record") startRecordScreen();
+  $("steps").classList.toggle("hide", name === "welcome" || name === "done" || name === "mine");
+  if (name === "record") startRecordScreen(at);
   window.scrollTo(0, 0);
 }
 async function api(path, opt = {}) {
@@ -304,17 +322,18 @@ async function refreshMe() {
   S.me = await api("api/me?token=" + encodeURIComponent(S.token)); S.total = S.me.total;
   $("r-min").textContent = `${S.me.done} өгүүлбэр · ${S.me.minutes.toFixed(1)} мин`;
 }
-async function startRecordScreen() {
+async function startRecordScreen(at) {
   try { await ensureAudio(); } catch (e) { $("r-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; }
   if ("wakeLock" in navigator) navigator.wakeLock.request("screen").catch(() => {});
-  await refreshMe(); await load(S.me.next_index);
+  await refreshMe(); await load(at ?? S.me.next_index);
 }
 async function load(i) {
   S.cur = await api(`api/sentence?token=${encodeURIComponent(S.token)}&index=${i}`); S.idx = S.cur.index;
   $("r-text").textContent = S.cur.text; $("r-edit").value = S.cur.text; $("r-edit").classList.add("hide"); $("r-text").classList.remove("hide");
   $("r-pos").textContent = `№ ${S.idx + 1} / ${S.total}${S.cur.recorded ? " · бичигдсэн ✓" : ""}`;
   $("r-bar").style.width = (100 * S.me.done / Math.max(1, S.total)) + "%";
-  $("r-after").classList.add("hide"); $("r-force").classList.add("hide");
+  stopPlay();
+  $("r-after").classList.toggle("hide", !S.cur.recorded); $("r-force").classList.add("hide"); $("r-next").classList.add("hide");
   $("r-status").className = "status"; $("r-status").textContent = S.cur.recorded ? "Энэ өгүүлбэр бичигдсэн. Дахин бичиж болно." : "Товчийг дараад уншаад, дуусмагц дахин дарна уу.";
   S.lastBlob = null;
 }
@@ -324,12 +343,13 @@ async function toggleRec() {
   await ensureAudio();
   const b = $("r-btn");
   if (!S.rec) {
+    stopPlay(); // do not record the playback
     S.chunks = []; S.rec = true; b.classList.add("on"); b.textContent = "■ Зогсоох";
     $("r-status").className = "status"; $("r-status").textContent = "Бичиж байна…"; S.t0 = Date.now();
   } else {
     await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
     S.rec = false; b.classList.remove("on"); b.textContent = "● Бичих";
-    S.lastBlob = wavBlob(S.chunks, S.ctx.sampleRate); S.lastText = currentText();
+    S.lastBlob = wavBlob(S.chunks, S.ctx.sampleRate); S.lastBlobIdx = S.idx; S.lastText = currentText();
     await upload(false);
   }
 }
@@ -347,7 +367,8 @@ async function upload(force) {
       $("r-status").textContent = "Хадгаллаа ✓" + (warn.length ? " (" + warn.join(", ") + ")" : "");
       $("r-force").classList.add("hide");
       await refreshMe(); breakCheck();
-      setTimeout(() => { if (!S.rec) move(1); }, warn.length ? 1800 : 700);
+      if ($("r-auto").checked) setTimeout(() => { if (!S.rec && !playing) move(1); }, warn.length ? 1800 : 700);
+      else $("r-next").classList.remove("hide"); // stay: listen first, then go on
     } else {
       $("r-status").className = "status bad"; $("r-status").textContent = warn.join(" · ") + " — дахин бичнэ үү.";
       $("r-force").classList.remove("hide");
@@ -356,7 +377,46 @@ async function upload(force) {
   $("r-btn").disabled = false;
 }
 function forceSave() { if (S.lastBlob) upload(true); }
-function playLast() { if (S.lastBlob) new Audio(URL.createObjectURL(S.lastBlob)).play(); else if (S.cur.audio_url) new Audio(S.cur.audio_url.replace(/^\//, "")).play(); }
+// ---------- listening back (one sound at a time; the button shows ⏸ while it plays) ----------
+let playing = null;
+function stopPlay() {
+  if (!playing) return;
+  playing.audio.pause(); if (playing.url) URL.revokeObjectURL(playing.url);
+  playing.btn.textContent = "▶" + (playing.btn.id === "r-play" ? " Сонсох" : ""); playing.btn.classList.remove("on");
+  playing = null;
+}
+function play(src, btn) {
+  const same = playing && playing.btn === btn;
+  stopPlay();
+  if (same) return;
+  const url = src instanceof Blob ? URL.createObjectURL(src) : null, audio = new Audio(url || src);
+  playing = { audio, btn, url };
+  btn.textContent = "⏸" + (btn.id === "r-play" ? " Зогсоох" : ""); btn.classList.add("on");
+  audio.onended = audio.onerror = () => { if (playing && playing.audio === audio) stopPlay(); };
+  audio.play().catch(() => stopPlay());
+}
+function playLast(btn) {
+  if (S.lastBlob && S.lastBlobIdx === S.idx) play(S.lastBlob, btn);
+  else if (S.cur.audio_url) play(S.cur.audio_url.replace(/^\//, ""), btn);
+}
+// my recordings
+let mineOffset = 0;
+async function showMine() { go("mine"); $("m-list").textContent = ""; mineOffset = 0; await moreMine(); }
+async function moreMine() {
+  const r = await api(`api/recordings?token=${encodeURIComponent(S.token)}&offset=${mineOffset}&limit=30`);
+  $("m-empty").textContent = r.total ? "" : "Одоогоор бичлэг алга.";
+  for (const it of r.items) {
+    const li = document.createElement("li"), b = document.createElement("button"), t = document.createElement("div"), again = document.createElement("button");
+    b.className = "play"; b.textContent = "▶"; b.ariaLabel = "Сонсох"; b.onclick = () => play(it.audio_url, b);
+    t.className = "t"; t.textContent = it.text;
+    const sm = document.createElement("small"); sm.textContent = `№ ${it.index + 1} · ${it.seconds.toFixed(1)} сек`; t.append(sm);
+    again.textContent = "Дахин"; again.title = "Энэ өгүүлбэрийг дахин бичих";
+    again.onclick = () => go("record", it.index);
+    li.append(b, t, again); $("m-list").append(li);
+  }
+  mineOffset += r.items.length;
+  $("m-more").classList.toggle("hide", mineOffset >= r.total);
+}
 async function move(d) { await load(Math.max(0, Math.min(S.total - 1, S.idx + d))); }
 async function skip() {
   const reason = prompt("Яагаад алгасах вэ? (жишээ нь: унших хэцүү, текстэнд алдаа)", "") ;
@@ -376,6 +436,9 @@ document.addEventListener("keydown", e => {
   if ($("s-record").classList.contains("hide") || e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
   if (e.code === "Space") { e.preventDefault(); toggleRec(); } else if (e.code === "ArrowRight") move(1); else if (e.code === "ArrowLeft") move(-1);
 });
+
+$("r-auto").checked = localStorage.getItem("mnvoice_auto") !== "0";
+$("r-auto").addEventListener("change", e => localStorage.setItem("mnvoice_auto", e.target.checked ? "1" : "0"));
 
 // ---------- start ----------
 (async () => {

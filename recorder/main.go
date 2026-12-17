@@ -777,6 +777,58 @@ func (s *Server) handleSentence(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
+// handleRecordings lists the speaker's own recordings, newest first, so they can listen to them again.
+func (s *Server) handleRecordings(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	token := q.Get("token")
+	offset, limit := 0, 30
+	fmt.Sscanf(q.Get("offset"), "%d", &offset)
+	fmt.Sscanf(q.Get("limit"), "%d", &limit)
+	if offset < 0 {
+		offset = 0
+	}
+	if limit < 1 || limit > 100 {
+		limit = 30
+	}
+	type item struct {
+		Index    int     `json:"index"`
+		ID       string  `json:"id"`
+		Text     string  `json:"text"`
+		Seconds  float64 `json:"seconds"`
+		AudioURL string  `json:"audio_url"`
+		at       int64
+	}
+	s.mu.Lock()
+	sid, ok := s.tokens[token]
+	st, ok2 := s.speakers[sid]
+	if !ok || !ok2 {
+		s.mu.Unlock()
+		writeError(w, 403, "invalid token")
+		return
+	}
+	items := make([]item, 0, len(st.Recorded))
+	for i, id := range s.scriptIDs {
+		if d := st.Recorded[id]; d > 0 {
+			items = append(items, item{Index: i, ID: id, Text: s.script[id], Seconds: d,
+				AudioURL: "api/audio?token=" + url.QueryEscape(token) + "&id=" + url.QueryEscape(id)})
+		}
+	}
+	s.mu.Unlock()
+	dir := filepath.Join(s.cfg.DataDir, "speakers", sid, "wavs")
+	for k := range items {
+		if fi, err := os.Stat(filepath.Join(dir, items[k].ID+".wav")); err == nil {
+			items[k].at = fi.ModTime().UnixNano()
+		}
+	}
+	sort.SliceStable(items, func(a, b int) bool { return items[a].at > items[b].at })
+	total := len(items)
+	if offset > total {
+		offset = total
+	}
+	end := min(total, offset+limit)
+	writeJSON(w, 200, map[string]interface{}{"total": total, "items": items[offset:end]})
+}
+
 func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
 	id := r.URL.Query().Get("id")
@@ -1166,6 +1218,7 @@ func main() {
 	mux.HandleFunc("/api/me", srv.handleMe)
 	mux.HandleFunc("/api/sentence", srv.handleSentence)
 	mux.HandleFunc("/api/audio", srv.handleAudio)
+	mux.HandleFunc("/api/recordings", srv.handleRecordings)
 	mux.HandleFunc("/api/upload", srv.handleUpload)
 	mux.HandleFunc("/api/skip", srv.handleSkip)
 	mux.HandleFunc("/api/miccheck", srv.handleMicCheck)
