@@ -1,0 +1,29 @@
+# Server-side Mongolian TTS for the blog (tts_cpu.py): phones do not make the voice themselves, the blog asks
+# this service (NEXT_TTS_SYNTH_URL=http://127.0.0.1:7864/synth) and stores the recording.
+# Low priority: the blog always comes first. Install: /etc/systemd/system/mnvoice-ttsd.service
+[Unit]
+Description=Mongolian TTS for blog recordings (CPU)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+Environment=TTS_MODEL=/opt/mnvoice/tts/v1/model.int8.onnx
+Environment=TTS_THREADS=4
+ExecStart=/opt/mnvoice/ttsd/venv/bin/python /opt/mnvoice/ttsd/tts_cpu.py
+Nice=19
+CPUSchedulingPolicy=batch
+IOSchedulingClass=idle
+CPUQuota=400%
+MemoryMax=3G
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=no
+
+[Install]
+WantedBy=multi-user.target

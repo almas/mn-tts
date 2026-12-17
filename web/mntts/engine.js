@@ -259,7 +259,7 @@ class StreamPlayer {
     const ready = [], waiters = [], n = this.sents.length;
     const wake = () => waiters.splice(0).forEach(f => f());
     const next = () => new Promise(r => waiters.push(r));
-    let doneChars = 0, doneSec = 0, lat = 0, aud = 0; const t0 = performance.now();
+    let doneChars = 0, doneSec = 0, lat = 0, aud = 0, first = null; const t0 = performance.now();
     const synthAll = (async () => {
       const ahead = pool.length + 1, jobs = [];
       const job = i => (jobs[i] ??= (async () => { // each piece's own time: the speed of one worker
@@ -289,10 +289,15 @@ class StreamPlayer {
       if (this.err) throw this.err;
       if (ready.length >= n) break;
       if (doneSec > 0) {
-        const wall = (performance.now() - t0) / 1000;
-        // seconds of speech made per second: all workers together (they never share perfectly)
-        // (0.68: phones slow down when warm, other tabs take turns, and a remade sentence (tempo) costs more)
-        const g = Math.max(doneSec / wall, (aud / lat) * pool.length * 0.8) * 0.68;
+        const now = performance.now(), wall = (now - t0) / 1000;
+        first ??= { t: now, sec: doneSec };
+        // seconds of speech made per second. One GPU worker: what it made since the first sentence (that one
+        // includes warming up; a sentence's own time would include its wait in the queue, about halving it).
+        // CPU workers: all together (they never share perfectly), with room for phones slowing when warm.
+        const since = (now - first.t) / 1000;
+        const g = pool.length === 1
+          ? (since >= 1.5 ? ((doneSec - first.sec) / since) * 0.85 : 0)
+          : Math.max(doneSec / wall, (aud / lat) * pool.length * 0.8) * 0.68;
         const rest = (total - doneChars) * (doneSec / doneChars);
         const need = Math.min(rest * Math.max(0, 1 / g - 1) + 3, doneSec + rest); stats.g = g;
         if (doneSec >= need) break;
@@ -381,8 +386,9 @@ const TIPS = [
   "Англи үг холилдсон ч уншина: Facebook → фэйсбүүк.",
   "Тоо, огноо, цагийг үгээр уншина: 10:30 → арван цаг гучин минут.",
 ];
-const CSS = `.mntts-dlg{border:0;border-radius:16px;padding:22px 20px;max-width:min(92vw,380px);background:var(--bg,#fff);color:var(--fg,#222);box-shadow:0 10px 40px #0004;font:16px/1.5 system-ui,sans-serif}
-.mntts-dlg::backdrop{background:#0006}.mntts-dlg h3{margin:0 0 6px;font-size:19px;display:flex;align-items:center;gap:10px}.mntts-dlg p{margin:6px 0;color:var(--soft,#666);font-size:14.5px}
+const CSS = `.mntts-dlg{position:fixed;z-index:70;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;border:0;border-radius:16px;padding:22px 20px;width:min(92vw,380px);box-sizing:border-box;background:var(--bg,#fff);color:var(--fg,#222);box-shadow:0 10px 40px #0005,0 0 0 1px #0001;font:16px/1.5 system-ui,sans-serif;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.mntts-dlg.drag{cursor:grabbing}.mntts-dlg h3{margin:0 0 6px;font-size:19px;display:flex;align-items:center;gap:10px}
+.mntts-sec{margin-left:auto;white-space:nowrap;font-size:14px;font-weight:600;color:var(--soft,#666);font-variant-numeric:tabular-nums}.mntts-dlg p{margin:6px 0;color:var(--soft,#666);font-size:14.5px}
 .mntts-bar{height:10px;border-radius:5px;background:color-mix(in srgb,var(--fg,#222) 12%,transparent);overflow:hidden;margin:14px 0 6px}
 .mntts-bar i{display:block;height:100%;width:0;background:var(--ac,#2a7);border-radius:5px;transition:width .3s}
 .mntts-num{font-size:13px;color:var(--soft,#666);display:flex;justify-content:space-between}
@@ -395,21 +401,30 @@ const CSS = `.mntts-dlg{border:0;border-radius:16px;padding:22px 20px;max-width:
 const TEXT = {
   download: (mb) => ["Уншигчийг бэлдэж байна", `Анх удаа ашиглаж байгаа тул дуу хоолойн загварыг (≈${mb} МБ) татаж байна. Wi-Fi ашиглавал хурдан.`],
   prepare: () => ["Уншихад бэлдэж байна", "Таны төхөөрөмж дээр дуу хоолойг бэлдэж байна. Тасралтгүй уншихад хангалттай болмогц эхэлнэ."],
+  server: () => ["Уншихад бэлдэж байна", "Сервер энэ бичлэгийн дууг бэлдэж байна. Бэлэн болмогц эхэлнэ. Энэ цонхыг хажуу тийш чирээд уншиж байж болно."],
   publish: () => ["Бичлэгийн дууг бэлдэж байна", "Уншигчид таны бичлэгийг шууд сонсох боломжтой болно. Хэсэг хүлээнэ үү."],
 };
 
-function popup(kind) {
+// The popup does not block the page: it can be dragged aside, the page stays usable. The button that opened it
+// is hidden meanwhile (the popup stands for it).
+function popup(kind, btn) {
   if (!document.getElementById("mntts-css")) {
     const s = document.createElement("style"); s.id = "mntts-css"; s.textContent = CSS; document.head.append(s);
   }
   const [title, lead] = TEXT[kind](dlMB);
   const d = document.createElement("dialog"); d.className = "mntts-dlg";
-  d.innerHTML = `<h3><span class="mntts-spin"></span><span></span></h3><p class="mntts-lead"></p>
+  d.innerHTML = `<h3><span class="mntts-spin"></span><span class="mntts-t"></span><span class="mntts-sec">0 с</span></h3><p class="mntts-lead"></p>
 <div class="mntts-bar"><i></i></div><div class="mntts-num"><span class="mntts-mb"></span><span class="mntts-pc">0%</span></div>
 <p class="mntts-tip"></p><button type="button">Цуцлах</button>`;
-  d.querySelector("h3 span:last-child").textContent = title;
+  d.querySelector(".mntts-t").textContent = title;
   d.querySelector(".mntts-lead").textContent = lead;
-  document.body.append(d); d.showModal();
+  if (kind === "server") d.querySelectorAll(".mntts-bar, .mntts-num").forEach(n => n.remove()); // no measure of it: the seconds only
+  document.body.append(d); d.show();
+  if (btn) btn.style.visibility = "hidden";
+  const sec = d.querySelector(".mntts-sec"), t0 = Date.now(); // seconds since it opened
+  const clock = setInterval(() => { const t = Math.floor((Date.now() - t0) / 1000);
+    sec.textContent = t < 60 ? `${t} с` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; }, 1000);
+  drag(d);
   // the volunteer invitation first; the other tips only when it takes a while
   const tip = d.querySelector(".mntts-tip"); tip.innerHTML = INVITE;
   let k = 0, timer = setTimeout(function next() {
@@ -420,9 +435,10 @@ function popup(kind) {
   let cancelled = false, shown = 0;
   d.querySelector("button").onclick = () => { cancelled = true; close(); api.onCancel?.(); };
   d.addEventListener("cancel", () => { cancelled = true; clearTimeout(timer); api.onCancel?.(); });
-  function close() { clearTimeout(timer); if (d.open) d.close(); d.remove(); }
+  function close() { clearTimeout(timer); clearInterval(clock); if (d.open) d.close(); d.remove(); if (btn) btn.style.visibility = ""; }
   const api = {
     progress(got, total, mb = true) {
+      if (!d.querySelector(".mntts-bar")) return;
       // never backwards: estimates change as the speed is measured
       const f = shown = Math.max(shown, total ? Math.min(1, got / total) : 0);
       d.querySelector(".mntts-bar i").style.width = (f * 100).toFixed(1) + "%";
@@ -435,12 +451,27 @@ function popup(kind) {
   return api;
 }
 
+// Drag a popup anywhere by any part but its buttons and links; it stays on screen.
+function drag(d) {
+  d.addEventListener("pointerdown", (e) => {
+    if (e.button || e.target.closest("button, a")) return;
+    const r = d.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    d.setPointerCapture(e.pointerId); d.classList.add("drag");
+    const move = (m) => {
+      const x = Math.max(0, Math.min(innerWidth - r.width, m.clientX - dx)), y = Math.max(0, Math.min(innerHeight - r.height, m.clientY - dy));
+      Object.assign(d.style, { left: x + "px", top: y + "px", transform: "none" });
+    };
+    const up = () => { d.classList.remove("drag"); d.removeEventListener("pointermove", move); d.removeEventListener("pointerup", up); d.removeEventListener("pointercancel", up); };
+    d.addEventListener("pointermove", move); d.addEventListener("pointerup", up); d.addEventListener("pointercancel", up);
+  });
+}
+
 // The model, with the download popup the first time. false when the reader cancelled.
 let dlMB = 55;
-async function ready() {
+async function ready(btn) {
   if (await isDownloaded()) { await load(); return true; }
   dlMB = await downloadMB();
-  const pop = popup("download");
+  const pop = popup("download", btn);
   try { await load((g, t) => pop.progress(g, t)); return !pop.cancelled; } finally { pop.close(); }
 }
 
@@ -608,6 +639,8 @@ function session(state) {
  * downloads the model with a popup; a fast device reads while it synthesizes, a slow one prepares
  * the whole recording first (popup with a spinner) so it never stops midway.
  * opts.onAudio(blob): the complete recording as WAV, when one was made here (to store it).
+ * opts.make(cancelled): instead of making the voice here, waits for the server to make it; resolves to the
+ * recording's URL (null: failed). cancelled() tells when the reader gave up.
  */
 export async function toggle(btn, getText, opts = {}) {
   const p = players.get(btn);
@@ -618,6 +651,18 @@ export async function toggle(btn, getText, opts = {}) {
   const onState = s => { show(btn, s === "stopped" ? "idle" : s); session(s); };
   const set = pl => { players.set(btn, pl); current = pl; show(btn, "loading"); return pl; };
   try {
+    if (opts.make) { // the server makes the recording (phones: no voice on the device, it drains the battery)
+      const fp = set(new FilePlayer(onState));
+      fp.unlock(); // inside the click: the phone then lets it play once the file is ready
+      const pop = popup("server", btn);
+      pop.onCancel = () => fp.stop();
+      let url = null;
+      try { url = await opts.make(() => fp.state === "stopped"); } finally { pop.close(); }
+      if (fp.state === "stopped") return;
+      if (!url) { fp.stop(); alert("Уучлаарай, одоогоор бэлдэж чадсангүй. Дараа дахин оролдоно уу."); return; }
+      await fp.start(url);
+      return;
+    }
     if (opts.url) {
       const fp = set(new FilePlayer(onState));
       fp.failed = () => { delete opts.url; toggle(btn, getText, opts); }; // a missing file: make it here
@@ -628,16 +673,19 @@ export async function toggle(btn, getText, opts = {}) {
     if (!text?.trim()) return;
     const sp = set(new StreamPlayer(text, opts, onState));
     sp.ctx.resume(); // inside the click
-    if (!(await ready())) { sp.stop(); return; }
-    let pop = null; // a slow device: a spinner while enough is prepared to read without stopping
-    sp.onWait = (f) => {
-      if (f >= 1) { pop?.close(); pop = null; return; }
-      if (sp.state === "stopped") return;
-      if (!pop) { pop = popup("prepare"); pop.onCancel = () => sp.stop(); }
-      pop.progress(f, 1, false);
-    };
-    await sp.start();
-    pop?.close();
+    // the popup at once (loading the voice and the first sentences take a few seconds), unless the model
+    // must be downloaded first: that has its own popup
+    let pop = null;
+    const open = () => { if (!pop && sp.state !== "stopped") { pop = popup("prepare", btn); pop.onCancel = () => sp.stop(); } };
+    if (await isDownloaded()) open();
+    try {
+      if (!(await ready(btn))) { sp.stop(); return; }
+      open();
+      sp.onWait = (f) => { // f = 1: reading starts (start() itself returns at the end of the reading)
+        if (f >= 1 || sp.state === "stopped") { pop?.close(); pop = null; } else pop?.progress(f, 1, false);
+      };
+      await sp.start();
+    } finally { pop?.close(); }
   } catch (e) {
     console.error("mntts", e); current?.stop();
     alert("Уучлаарай, уншигчийг ачаалж чадсангүй. Дараа дахин оролдоно уу.");
