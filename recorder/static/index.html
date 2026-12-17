@@ -35,7 +35,12 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .link{word-break:break-all;font-size:14px;background:#9aa6b222;padding:10px;border-radius:8px}
 .red{color:#d32f2f;font-weight:700}@media (prefers-color-scheme:dark){.red{color:#ff6b6b}}
 .save{border:1px solid #9aa6b244;border-radius:12px;padding:12px;margin-top:14px}.save h3{font-size:16px;margin:10px 0 4px}
-.save .row input{flex:2}.save .row button{flex:1}details.login{margin-top:14px}details.login summary{cursor:pointer;color:var(--pri);font-weight:600}
+.save .row input{flex:2}.save .row button{flex:1}details.login{margin-top:22px}details.login summary{cursor:pointer;color:var(--pri);font-weight:600;padding:10px 0}
+.welcome-back{font-size:19px;color:var(--ink);margin:28px 0 0;padding:18px 16px;border-radius:14px;background:#1f4e7914;border:1px solid #1f4e7933}
+.welcome-back .wb-name{font-size:22px;font-weight:700;display:block;margin-bottom:2px}
+.welcome-back button{display:block;width:100%;font-size:20px;font-weight:700;min-height:60px;margin-top:16px}
+#s-welcome.returning details.login{margin-top:40px}
+#s-welcome.returning details.login summary{font-weight:400;color:var(--mut);font-size:15px}
 .steps{display:flex;gap:6px;margin-bottom:6px}.steps i{flex:1;height:4px;border-radius:4px;background:#9aa6b244}.steps i.on{background:var(--pri)}
 </style>
 </head>
@@ -226,11 +231,12 @@ async function loginSecret() {
   S.token = d.token; await refreshMe(); setToken(d.token); showWelcomeBack();
   $("login-box").open = false; $("l-secret").value = ""; msg.textContent = "";
 }
-function showWelcomeBack() {
-  const h = $("resume-hint"); h.textContent = "Тавтай морил, ";
-  const b = document.createElement("b"); b.textContent = S.me.profile.name; h.append(b, `! ${S.me.done} өгүүлбэр бичсэн байна. `);
-  const btn = document.createElement("button"); btn.className = "small pri"; btn.textContent = "Үргэлжлүүлэх"; btn.onclick = () => go("record");
-  h.append(btn);
+function showWelcomeBack() {  // returning volunteer: big, well-separated "continue" target
+  const h = $("resume-hint"); h.className = "welcome-back"; h.textContent = "";
+  const b = document.createElement("span"); b.className = "wb-name"; b.textContent = `Тавтай морил, ${S.me.profile.name}!`;
+  const btn = document.createElement("button"); btn.className = "pri"; btn.textContent = "Үргэлжлүүлэх ▶"; btn.onclick = () => go("record");
+  h.append(b, `Та ${S.me.done} өгүүлбэр бичсэн байна.`, btn);
+  $("s-welcome").classList.add("returning");
 }
 
 // ---------- audio capture (lossless PCM -> WAV) ----------
