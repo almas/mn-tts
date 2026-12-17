@@ -1,0 +1,14 @@
+# environments, caches
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+# large or third-party downloads (see scripts/setup.sh)
+models/
+data/
+logs/
+samples/
+third_party/fonts/
+third_party/oron-tts/
+# build output
+recorder/mnvoice-recorder
