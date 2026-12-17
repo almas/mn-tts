@@ -165,4 +165,7 @@ if __name__ == "__main__":
         sec = (len(wav) - 44) / 2 / SR
         print(f"{sec:.1f} s audio in {dt:.1f} s: RTF {dt / sec:.2f} (threads {opt.intra_op_num_threads}, {Path(MODEL).name})")
         sys.exit()
+    # each session's first sentence is slow (setting up): done now, so no reader waits for it
+    for _s in list(free.queue):
+        render("Сайн байна уу. Энэ бол туршилт.", _s)
     ThreadingHTTPServer((os.environ.get("TTS_HOST", "127.0.0.1"), int(os.environ.get("TTS_PORT", "7864"))), H).serve_forever()
