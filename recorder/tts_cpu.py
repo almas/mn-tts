@@ -32,6 +32,7 @@ opt.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 sess = ort.InferenceSession(MODEL, opt, providers=["CPUExecutionProvider"])
 SID = META["speakers"][META["default_speaker"]]
 NOISE, _, NOISE_W = META["scales"]
+NOISE_W = min(NOISE_W, 0.1)  # random tempo is drawn per sentence: at 0.3 sentences differ by up to 25% (engine.js NOISE_W)
 SR = META["sample_rate"]
 lock = threading.Lock()
 

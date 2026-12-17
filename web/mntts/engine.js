@@ -24,6 +24,7 @@ const GPU_KEY = "mntts-gpu-v1"; // "no": WebGPU failed or was slow here, use the
 
 // Parallel synthesis: phones get 2 workers, computers 3 (each holds its own copy of the model).
 const MOBILE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && screen.width < 900);
+const IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const WORKERS = Math.max(1, Math.min(MOBILE ? 2 : 3, Math.floor((navigator.hardwareConcurrency || 2) / 2)));
 
 // ---------- downloads (Cache Storage, with progress) ----------
@@ -134,7 +135,9 @@ async function synth(sentence, { speaker, speed = 1 } = {}) {
   const ids = toIds(sentence, meta);
   if (ids.length < 3) return new Float32Array(0);
   const sid = meta.speakers[speaker] ?? meta.speakers[meta.default_speaker];
-  const [noise, , noiseW] = meta.scales;
+  // noiseW (random tempo) is drawn anew for each sentence: at the model's 0.3 one sentence came out up to 25%
+  // faster than the next; at 0.1 it differs by under 5%.
+  const [noise] = meta.scales, noiseW = Math.min(meta.scales[2], NOISE_W);
   const w = pool.reduce((a, b) => (b.busy < a.busy ? b : a));
   const slow = +(globalThis.localStorage?.getItem("mntts-slow") || 0), t0 = performance.now(); // testing: act like a slower device
   const out = await w.call({ ids, sid, scales: [noise, 1 / (speed * PACE), noiseW] });
@@ -192,7 +195,7 @@ export async function render(text, { onProgress, ...opts } = {}) {
 // ---------- reading speed (kept per browser) ----------
 // The model speaks fast; readers liked 0.75 of it best, so that is the normal pace (1×). The voice is made at
 // this pace (natural pitch). Changing it changes the recordings: keep the blog's ttsVoice in step (tts.go).
-const PACE = 0.75;
+const PACE = 0.75, NOISE_W = 0.1;
 const RATES = [0.75, 0.85, 1, 1.15, 1.3];
 function rate() { const r = +(localStorage.getItem("mntts-rate2") || 1); return RATES.includes(r) ? r : 1; }
 
@@ -205,6 +208,17 @@ class StreamPlayer {
     this.opts = opts; this.onState = onState; this.state = "loading";
     this.ctx = new (self.AudioContext || self.webkitAudioContext)(); // made inside the click: phones allow its sound
     this.text = text; this.sources = [];
+    // Android stops Web Audio when the screen locks, but not an <audio> element: so the sound goes through
+    // one (and the phone shows its lock-screen controls). iOS keeps Web Audio going and plays such a stream
+    // badly, so there it goes straight out.
+    this.out = this.ctx.destination;
+    if (!IOS && this.ctx.createMediaStreamDestination) {
+      try {
+        this.dest = this.ctx.createMediaStreamDestination();
+        this.el = new Audio(); this.el.srcObject = this.dest.stream;
+        this.elOk = Promise.race([this.el.play().then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 1500))]);
+      } catch { this.dest = null; }
+    }
   }
   /**
    * Plays while it synthesizes. Synthesis runs ahead on its own, so the whole recording is finished (and can be
@@ -214,6 +228,7 @@ class StreamPlayer {
   async start() {
     this.sents = await pieces(this.text);
     const { meta, pool } = await load();
+    if (this.dest && (await this.elOk)) this.out = this.dest; else this.el = null;
     this.sr = meta.sample_rate; Object.assign(stats, { wait: 0, stalls: 0, stalled: 0 });
     const ready = [], waiters = [], n = this.sents.length;
     const wake = () => waiters.splice(0).forEach(f => f());
@@ -265,7 +280,7 @@ class StreamPlayer {
       const wav = ready[i];
       if (!wav) continue;
       const buf = this.ctx.createBuffer(1, wav.length, this.sr); buf.getChannelData(0).set(wav);
-      const src = this.ctx.createBufferSource(); src.buffer = buf; src.connect(this.ctx.destination);
+      const src = this.ctx.createBufferSource(); src.buffer = buf; src.connect(this.out);
       const r = rate(); src.playbackRate.value = r;
       const late = this.ctx.currentTime + 0.02 - this.when; // > 0: the reading stopped and waited
       if (late > 0 && i > 0) { stats.stalls++; stats.stalled += late; }
@@ -283,7 +298,8 @@ class StreamPlayer {
   set(s) { this.state = s; this.onState?.(s); }
   pause() { if (this.state === "playing") { this.ctx.suspend(); this.set("paused"); } }
   resume() { if (this.state === "paused") { this.ctx.resume(); this.set("playing"); } }
-  stop() { if (this.state === "stopped") return; this.set("stopped"); this.sources.forEach(s => { try { s.stop(); } catch {} }); this.ctx.close(); }
+  stop() { if (this.state === "stopped") return; this.set("stopped"); this.sources.forEach(s => { try { s.stop(); } catch {} }); this.ctx.close();
+    if (this.el) { this.el.pause(); this.el.srcObject = null; } }
   setRate() {} // applies from the next piece (the voice gets a little higher or lower until the recording is ready)
 }
 
@@ -532,6 +548,20 @@ function show(btn, state) {
   } else stop?.remove();
 }
 
+// Lock-screen / notification controls (Media Session): title, pause, play, stop, ±10 s for a recording.
+function session(state) {
+  const ms = navigator.mediaSession; if (!ms) return;
+  try {
+    if (state === "stopped") { ms.playbackState = "none"; ms.metadata = null; return; }
+    ms.playbackState = state === "paused" ? "paused" : "playing";
+    if (state !== "playing" || ms.metadata) return;
+    const t = (document.querySelector("h1")?.textContent || document.title || "").trim();
+    ms.metadata = new MediaMetadata({ title: t || "Сонсох", artist: location.hostname });
+    const act = (a, f) => { try { ms.setActionHandler(a, f); } catch {} };
+    act("pause", () => current?.pause()); act("play", () => current?.resume()); act("stop", () => current?.stop());
+    act("seekbackward", () => current?.seek?.(-10)); act("seekforward", () => current?.seek?.(10));
+  } catch {}
+}
 /**
  * Play / pause / resume the text behind a button.
  * opts.url: a finished recording (played directly). Otherwise the voice runs here: the first use
@@ -545,7 +575,7 @@ export async function toggle(btn, getText, opts = {}) {
   if (p && p.state === "paused") return p.resume();
   if (p && p.state === "loading") return;
   stopAll();
-  const onState = s => show(btn, s === "stopped" ? "idle" : s);
+  const onState = s => { show(btn, s === "stopped" ? "idle" : s); session(s); };
   const set = pl => { players.set(btn, pl); current = pl; show(btn, "loading"); return pl; };
   try {
     if (opts.url) {
