@@ -99,7 +99,10 @@ async function synth(sentence, { speaker, speed = 1 } = {}) {
   const sid = meta.speakers[speaker] ?? meta.speakers[meta.default_speaker];
   const [noise, , noiseW] = meta.scales;
   const w = pool.reduce((a, b) => (b.busy < a.busy ? b : a));
-  return w.call({ ids, sid, scales: [noise, 1 / speed, noiseW] });
+  const slow = +(globalThis.localStorage?.getItem("mntts-slow") || 0), t0 = performance.now(); // testing: act like a slower device
+  const out = await w.call({ ids, sid, scales: [noise, 1 / (speed * PACE), noiseW] });
+  if (slow > 1) await new Promise(r => setTimeout(r, (performance.now() - t0) * (slow - 1)));
+  return out;
 }
 
 /** Text as it will be read: no code, formulas or traditional script; paragraphs become breaks. */
@@ -153,69 +156,92 @@ export async function render(text, { onProgress, ...opts } = {}) {
   return wavBlob(wavs.filter(w => w.length).map(leveled), meta.sample_rate);
 }
 
-// ---------- how fast is this device? ----------
-const SPEED_KEY = "mntts-speed-v1";
-/** Seconds of work per second of speech with all workers (below 1 = faster than speaking). Measured once a week. */
-export async function speed() {
-  try {
-    const s = JSON.parse(localStorage.getItem(SPEED_KEY) || "null");
-    if (s && Date.now() - s.at < 7 * 864e5) return s.rtf;
-  } catch { /* private mode */ }
-  const { meta, pool } = await load();
-  const t0 = performance.now();
-  const w = await synth("сайн байна уу, энэ бол хурдны туршилт юм.", {});
-  const rtf1 = (performance.now() - t0) / 1000 / (w.length / meta.sample_rate);
-  const rtf = rtf1 / pool.length * 1.15; // workers never share perfectly
-  try { localStorage.setItem(SPEED_KEY, JSON.stringify({ rtf, rtf1, workers: pool.length, at: Date.now() })); } catch {}
-  return rtf;
-}
-
 // ---------- reading speed (kept per browser) ----------
+// The model speaks fast; readers liked 0.75 of it best, so that is the normal pace (1×). The voice is made at
+// this pace (natural pitch). Changing it changes the recordings: keep the blog's ttsVoice in step (tts.go).
+const PACE = 0.75;
 const RATES = [0.75, 0.85, 1, 1.15, 1.3];
-function rate() { const r = +(localStorage.getItem("mntts-rate") || 1); return RATES.includes(r) ? r : 1; }
+function rate() { const r = +(localStorage.getItem("mntts-rate2") || 1); return RATES.includes(r) ? r : 1; }
 
 // ---------- players ----------
 /** Reads while it synthesizes (fast devices). Keeps the pieces, so the whole recording can be saved. */
+/** For tests: the last reading's wait before it started and its stops (count, seconds). */
+export const stats = { wait: 0, stalls: 0, stalled: 0 };
 class StreamPlayer {
   constructor(text, opts, onState) {
     this.opts = opts; this.onState = onState; this.state = "loading";
-    this.ctx = new (self.AudioContext || self.webkitAudioContext)();
+    this.ctx = new (self.AudioContext || self.webkitAudioContext)(); // made inside the click: phones allow its sound
     this.text = text; this.sources = [];
   }
+  /**
+   * Plays while it synthesizes. Synthesis runs ahead on its own, so the whole recording is finished (and can be
+   * stored) even when the reader stops early. On a device slower than speech, playback waits until enough is
+   * ready that it will never catch up with the synthesis; onWait(fraction) reports that wait (for a popup).
+   */
   async start() {
     this.sents = await pieces(this.text);
     const { meta, pool } = await load();
-    this.sr = meta.sample_rate; this.when = this.ctx.currentTime + 0.05;
-    this.set("playing");
-    // Synthesis runs ahead on its own (it does not wait for playback), so the whole recording is
-    // finished, and can be stored, even when the reader pauses or stops listening early.
-    const ready = [], waiters = [];
+    this.sr = meta.sample_rate; Object.assign(stats, { wait: 0, stalls: 0, stalled: 0 });
+    const ready = [], waiters = [], n = this.sents.length;
     const wake = () => waiters.splice(0).forEach(f => f());
+    const next = () => new Promise(r => waiters.push(r));
+    let doneChars = 0, doneSec = 0, lat = 0, aud = 0; const t0 = performance.now();
     const synthAll = (async () => {
       const ahead = pool.length + 1, jobs = [];
-      const job = i => (jobs[i] ??= synth(this.sents[i], this.opts));
-      for (let i = 0; i < this.sents.length; i++) {
-        if (this.state === "stopped" && i > 0 && !this.opts.onAudio) return false;
-        for (let j = i; j < Math.min(this.sents.length, i + ahead); j++) job(j);
+      const job = i => (jobs[i] ??= (async () => { // each piece's own time: the speed of one worker
+        const t = performance.now(), w = await synth(this.sents[i], this.opts);
+        lat += (performance.now() - t) / 1000; aud += w.length / this.sr; return w;
+      })());
+      for (let i = 0; i < n; i++) {
+        if (this.state === "stopped" && !this.opts.onAudio) return false;
+        for (let j = i; j < Math.min(n, i + ahead); j++) job(j);
         const raw = await jobs[i]; jobs[i] = null;
-        ready[i] = raw.length ? leveled(raw) : null; wake();
+        ready[i] = raw.length ? leveled(raw) : null;
+        doneChars += this.sents[i].length; doneSec += raw.length / this.sr + GAP;
+        wake();
       }
       return true;
     })();
-    synthAll.then(ok => { if (ok) this.opts.onAudio?.(wavBlob(ready.filter(Boolean), this.sr)); }).catch(() => {});
-    for (let i = 0; i < this.sents.length && this.state !== "stopped"; i++) {
-      while (!(i in ready)) await new Promise(r => waiters.push(r));
+    synthAll.then(() => { stats.real = doneSec / ((performance.now() - t0) / 1000); });
+    synthAll.then(ok => { if (ok) this.opts.onAudio?.(wavBlob(ready.filter(Boolean), this.sr)); }, e => { this.err = e; }).finally(wake);
+    const total = this.sents.reduce((s, x) => s + x.length, 0);
+    // wait until playing cannot overtake synthesis: buffered >= rest * (1/speed - 1), with a margin
+    for (;;) {
+      if (this.state === "stopped") return;
+      if (this.err) throw this.err;
+      if (ready.length >= n) break;
+      if (doneSec > 0) {
+        const wall = (performance.now() - t0) / 1000;
+        // seconds of speech made per second: all workers together (they never share perfectly)
+        // (0.75: phones slow down when warm, other tabs take turns)
+        const g = Math.max(doneSec / wall, (aud / lat) * pool.length * 0.8) * 0.75;
+        const rest = (total - doneChars) * (doneSec / doneChars);
+        const need = Math.min(rest * Math.max(0, 1 / g - 1) + 3, doneSec + rest); stats.g = g;
+        if (doneSec >= need) break;
+        if (wall > 2.5) this.onWait?.(doneSec / need);
+      }
+      await Promise.race([next(), new Promise(r => setTimeout(r, 1000))]); // also re-check each second
+    }
+    this.onWait?.(1);
+    stats.wait = (performance.now() - t0) / 1000;
+    this.when = this.ctx.currentTime + 0.05;
+    this.set("playing");
+    for (let i = 0; i < n && this.state !== "stopped"; i++) {
+      while (!(i in ready)) { if (this.err) throw this.err; await next(); }
       if (this.state === "stopped") break;
       const wav = ready[i];
       if (!wav) continue;
       const buf = this.ctx.createBuffer(1, wav.length, this.sr); buf.getChannelData(0).set(wav);
       const src = this.ctx.createBufferSource(); src.buffer = buf; src.connect(this.ctx.destination);
       const r = rate(); src.playbackRate.value = r;
+      const late = this.ctx.currentTime + 0.02 - this.when; // > 0: the reading stopped and waited
+      if (late > 0 && i > 0) { stats.stalls++; stats.stalled += late; }
       this.when = Math.max(this.when, this.ctx.currentTime + 0.02);
       src.start(this.when); this.when += (buf.duration + GAP) / r;
       this.sources = this.sources.filter(x => x.ended !== true).concat(src); src.onended = () => (src.ended = true);
-      // the rest is already synthesized: queue only a little, so a new speed is heard soon
-      while (this.state !== "stopped" && this.when - this.ctx.currentTime > 3) await new Promise(r => setTimeout(r, 200));
+      // Queue only a little while the page is visible, so a new speed is heard soon. With the screen off,
+      // timers barely run: then queue all that is ready, so the reading does not stop.
+      while (this.state !== "stopped" && !document.hidden && this.when - this.ctx.currentTime > 3) await new Promise(r => setTimeout(r, 200));
     }
     if (this.state === "stopped") return;
     const left = this.when - this.ctx.currentTime;
@@ -280,7 +306,7 @@ const CSS = `.mntts-dlg{border:0;border-radius:16px;padding:22px 20px;max-width:
 
 const TEXT = {
   download: (mb) => ["Уншигчийг бэлдэж байна", `Анх удаа ашиглаж байгаа тул дуу хоолойн загварыг (≈${mb} МБ) татаж байна. Wi-Fi ашиглавал хурдан.`],
-  prepare: () => ["Дуут хувилбарыг бэлдэж байна", "Бүх бичвэрийг таны төхөөрөмж дээр уншуулж байна. Бэлэн болмогц тоглуулна."],
+  prepare: () => ["Уншихад бэлдэж байна", "Таны төхөөрөмж дээр дуу хоолойг бэлдэж байна. Тасралтгүй уншихад хангалттай болмогц эхэлнэ."],
   publish: () => ["Бичлэгийн дууг бэлдэж байна", "Уншигчид таны бичлэгийг шууд сонсох боломжтой болно. Хэсэг хүлээнэ үү."],
 };
 
@@ -304,10 +330,10 @@ function popup(kind) {
     timer = setTimeout(next, 7000);
   }, 14000);
   let cancelled = false;
-  d.querySelector("button").onclick = () => { cancelled = true; close(); };
-  d.addEventListener("cancel", () => { cancelled = true; clearTimeout(timer); });
-  function close() { clearTimeout(timer); d.close(); d.remove(); }
-  return {
+  d.querySelector("button").onclick = () => { cancelled = true; close(); api.onCancel?.(); };
+  d.addEventListener("cancel", () => { cancelled = true; clearTimeout(timer); api.onCancel?.(); });
+  function close() { clearTimeout(timer); if (d.open) d.close(); d.remove(); }
+  const api = {
     progress(got, total, mb = true) {
       const f = total ? Math.min(1, got / total) : 0;
       d.querySelector(".mntts-bar i").style.width = (f * 100).toFixed(1) + "%";
@@ -317,6 +343,7 @@ function popup(kind) {
     get cancelled() { return cancelled; },
     close,
   };
+  return api;
 }
 
 // The model, with the download popup the first time. false when the reader cancelled.
@@ -337,51 +364,112 @@ export async function prepare(text, kind = "publish") {
 }
 
 // ---------- the button ----------
-// ---------- floating settings button while a voice plays ----------
-const GEAR_CSS = `.mntts-gear{position:fixed;left:14px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:60;width:46px;height:46px;border-radius:50%;border:0;
-background:var(--ac,#2a7);color:#fff;box-shadow:0 4px 16px #0004;font-size:22px;line-height:46px;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center}
-.mntts-gear svg{width:24px;height:24px}.mntts-gear[data-tts=playing] svg{animation:mntts-r 6s linear infinite}
-.mntts-set{position:fixed;left:14px;bottom:calc(140px + env(safe-area-inset-bottom));z-index:61;margin:0;border:0;border-radius:14px;padding:14px 14px 10px;
-width:min(300px,calc(100vw - 28px));background:var(--bg,#fff);color:var(--fg,#222);box-shadow:0 8px 30px #0005;font:15px/1.4 system-ui,sans-serif}
-.mntts-set b{display:block;font-size:13px;color:var(--soft,#666);font-weight:600;margin:2px 0 8px}
+// ---------- floating mini player while a voice plays (drag it anywhere; the place is kept) ----------
+const BAR_CSS = `.mntts-bar2{position:fixed;z-index:60;display:flex;align-items:center;gap:4px;padding:5px 6px 5px 4px;border-radius:30px;
+background:var(--ac,#2a7);color:#fff;box-shadow:0 6px 22px #0005,0 0 0 3px color-mix(in srgb,var(--ac,#2a7) 30%,transparent);
+font:600 14px/1 system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;animation:mntts-in .25s ease-out}
+@keyframes mntts-in{from{transform:translateY(16px);opacity:0}}
+.mntts-bar2 .grip{width:16px;height:30px;display:flex;align-items:center;justify-content:center;cursor:grab;opacity:.75}
+.mntts-bar2 .grip svg{width:10px;height:18px}
+.mntts-bar2 .who{display:flex;align-items:center;gap:6px;padding:0 6px 0 2px;cursor:grab;white-space:nowrap}
+.mntts-bar2 .who svg{width:24px;height:24px}
+.mntts-bar2[data-tts=playing] .who .w1{animation:mntts-wv 1.2s ease-in-out infinite}.mntts-bar2[data-tts=playing] .who .w2{animation:mntts-wv 1.2s ease-in-out .3s infinite}
+@keyframes mntts-wv{0%,100%{opacity:.25}50%{opacity:1}}
+.mntts-bar2 button{width:38px;height:38px;border-radius:50%;border:0;background:#fff3;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;font:inherit}
+.mntts-bar2 button:hover{background:#fff5}.mntts-bar2 button svg{width:20px;height:20px}
+.mntts-bar2 .spd{width:auto;min-width:46px;padding:0 9px;border-radius:19px;gap:4px;font-size:13.5px}
+.mntts-bar2 .spd svg{width:16px;height:16px}
+.mntts-bar2.drag{cursor:grabbing;opacity:.92}
+.mntts-set{position:fixed;z-index:61;margin:0;border:0;border-radius:14px;padding:14px 14px 10px;
+width:min(300px,calc(100vw - 20px));background:var(--bg,#fff);color:var(--fg,#222);box-shadow:0 8px 30px #0005;font:15px/1.4 system-ui,sans-serif}
+.mntts-set b{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--soft,#666);font-weight:600;margin:2px 0 8px}
 .mntts-row{display:flex;gap:6px;margin-bottom:12px}.mntts-row button{flex:1;padding:9px 0;border-radius:10px;border:1px solid color-mix(in srgb,var(--fg,#222) 20%,transparent);background:none;color:inherit;font:inherit;cursor:pointer}
 .mntts-row button[aria-pressed=true]{background:var(--ac,#2a7);border-color:var(--ac,#2a7);color:#fff;font-weight:600}
 .mntts-set small{display:block;color:var(--soft,#666);font-size:12.5px;margin-top:-4px}`;
-const GEAR_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>`;
-let gear = null;
+const svg = (body, extra = "") => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${body}</svg>`;
+const IC = {
+  speaker: svg(`<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="w1" d="M16.5 9a4 4 0 0 1 0 6"/><path class="w2" d="M19 6.5a7.5 7.5 0 0 1 0 11"/>`),
+  pause: svg(`<rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>`),
+  play: svg(`<path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke="none"/>`),
+  stop: svg(`<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>`),
+  gauge: svg(`<path d="M4.5 18a9 9 0 1 1 15 0"/><path d="M12 13.5l4-5"/>`),
+  grip: `<svg viewBox="0 0 10 18" aria-hidden="true" fill="currentColor"><circle cx="3" cy="3" r="1.5"/><circle cx="7" cy="3" r="1.5"/><circle cx="3" cy="9" r="1.5"/><circle cx="7" cy="9" r="1.5"/><circle cx="3" cy="15" r="1.5"/><circle cx="7" cy="15" r="1.5"/></svg>`,
+  back: svg(`<path d="M11 6L5 12l6 6"/><path d="M19 6l-6 6 6 6"/>`),
+};
+let bar = null;
+if (typeof addEventListener === "function") addEventListener("resize", () => { if (bar) { const r = bar.getBoundingClientRect(); place(r.left, r.top); } });
+const POS_KEY = "mntts-bar-pos";
+function place(x, y) { // keep it on screen
+  const r = bar.getBoundingClientRect(), m = 8;
+  x = Math.max(m, Math.min(innerWidth - r.width - m, x)); y = Math.max(m, Math.min(innerHeight - r.height - m, y));
+  bar.style.left = x + "px"; bar.style.top = y + "px"; bar.style.right = bar.style.bottom = "auto";
+  return [x, y];
+}
 function settings(state) {
   const on = state === "playing" || state === "paused";
-  if (!on) { gear?.remove(); gear = null; document.querySelector(".mntts-set")?.remove(); return; }
-  if (!document.getElementById("mntts-gear-css")) {
-    const s = document.createElement("style"); s.id = "mntts-gear-css"; s.textContent = CSS.match(/@keyframes mntts-r[^}]*}}/)[0] + GEAR_CSS; document.head.append(s);
+  if (!on) { bar?.remove(); bar = null; document.querySelector(".mntts-set")?.remove(); return; }
+  if (!document.getElementById("mntts-bar-css")) {
+    const s = document.createElement("style"); s.id = "mntts-bar-css"; s.textContent = BAR_CSS; document.head.append(s);
   }
-  if (!gear) {
-    gear = document.createElement("button"); gear.type = "button"; gear.className = "mntts-gear";
-    gear.title = gear.ariaLabel = "Уншлагын тохиргоо"; gear.innerHTML = GEAR_SVG;
-    gear.onclick = (e) => { e.stopPropagation(); panel(); };
-    document.body.append(gear);
+  if (!bar) {
+    bar = document.createElement("div"); bar.className = "mntts-bar2"; bar.setAttribute("role", "toolbar"); bar.ariaLabel = "Чанга уншигч";
+    bar.innerHTML = `<span class="grip" title="Чирж зөөх">${IC.grip}</span><span class="who" title="Чанга уншигч">${IC.speaker}<span>Уншиж байна</span></span>
+<button type="button" class="pp"></button><button type="button" class="spd" title="Унших хурд">${IC.gauge}<span></span></button><button type="button" class="st" title="Зогсоох" aria-label="Зогсоох">${IC.stop}</button>`;
+    document.body.append(bar);
+    bar.querySelector(".pp").onclick = () => current?.state === "playing" ? current.pause() : current?.resume();
+    bar.querySelector(".st").onclick = () => current?.stop();
+    bar.querySelector(".spd").onclick = (e) => { e.stopPropagation(); panel(); };
+    let saved = null; try { saved = JSON.parse(localStorage.getItem(POS_KEY) || "null"); } catch {}
+    if (saved) place(saved[0] * innerWidth, saved[1] * innerHeight);
+    else { const r = bar.getBoundingClientRect(); place((innerWidth - r.width) / 2, innerHeight - r.height - 96); }
+    // drag by any part that is not a button
+    bar.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button")) return;
+      e.preventDefault(); bar.setPointerCapture(e.pointerId); bar.classList.add("drag");
+      document.querySelector(".mntts-set")?.remove();
+      const r = bar.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+      const move = (ev) => place(ev.clientX - dx, ev.clientY - dy);
+      const up = () => {
+        bar.classList.remove("drag"); bar.removeEventListener("pointermove", move);
+        const q = bar.getBoundingClientRect();
+        try { localStorage.setItem(POS_KEY, JSON.stringify([q.left / innerWidth, q.top / innerHeight])); } catch {}
+      };
+      bar.addEventListener("pointermove", move); bar.addEventListener("pointerup", up, { once: true }); bar.addEventListener("pointercancel", up, { once: true });
+    });
   }
-  gear.dataset.tts = state;
+  bar.dataset.tts = state;
+  const pp = bar.querySelector(".pp");
+  pp.innerHTML = state === "playing" ? IC.pause : IC.play; pp.title = pp.ariaLabel = state === "playing" ? "Түр зогсоох" : "Үргэлжлүүлэх";
+  bar.querySelector(".who span").textContent = state === "playing" ? "Уншиж байна" : "Түр зогссон";
+  bar.querySelector(".spd span").textContent = rate() + "×";
 }
 function panel() {
   const old = document.querySelector(".mntts-set");
   if (old) return old.remove();
   const d = document.createElement("div"); d.className = "mntts-set"; d.setAttribute("role", "dialog"); d.ariaLabel = "Уншлагын тохиргоо";
   const p = current, file = p instanceof FilePlayer;
-  d.innerHTML = `<b>Унших хурд</b><div class="mntts-row mntts-rates"></div>` +
-    (file ? `<b>Гүйлгэх</b><div class="mntts-row"><button type="button" data-seek="-10">« 10 сек</button><button type="button" data-seek="10">10 сек »</button></div>` : "") +
+  d.innerHTML = `<b>${IC.gauge.replace("<svg", '<svg width="16" height="16"')} Унших хурд</b><div class="mntts-row mntts-rates"></div>` +
+    (file ? `<b>${IC.back.replace("<svg", '<svg width="16" height="16"')} Гүйлгэх</b><div class="mntts-row"><button type="button" data-seek="-10">« 10 сек</button><button type="button" data-seek="10">10 сек »</button></div>` : "") +
     `<small>${file ? "Хурд таны төхөөрөмжид хадгалагдана." : "Дуу бэлэн болтол хурд өөрчлөхөд хоолой бага зэрэг өндөр, нам болно."}</small>`;
   const row = d.querySelector(".mntts-rates");
-  const mark = () => row.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.rate === rate())));
+  const mark = () => {
+    row.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.rate === rate())));
+    if (bar) bar.querySelector(".spd span").textContent = rate() + "×";
+  };
   for (const r of RATES) {
     const b = document.createElement("button"); b.type = "button"; b.dataset.rate = r; b.textContent = r + "×"; if (r === 1) b.title = "Энгийн хурд";
-    b.onclick = () => { try { localStorage.setItem("mntts-rate", String(r)); } catch {} current?.setRate?.(r); mark(); };
+    b.onclick = () => { try { localStorage.setItem("mntts-rate2", String(r)); } catch {} current?.setRate?.(r); mark(); };
     row.append(b);
   }
   mark();
   d.querySelectorAll("[data-seek]").forEach(b => b.onclick = () => current?.seek?.(+b.dataset.seek));
   d.onclick = (e) => e.stopPropagation();
   document.body.append(d);
+  // next to the bar: above it when there is room, else below
+  const br = bar.getBoundingClientRect(), dr = d.getBoundingClientRect();
+  const x = Math.max(10, Math.min(innerWidth - dr.width - 10, br.left + br.width / 2 - dr.width / 2));
+  const y = br.top - dr.height - 10 >= 10 ? br.top - dr.height - 10 : Math.min(innerHeight - dr.height - 10, br.bottom + 10);
+  d.style.left = x + "px"; d.style.top = y + "px";
   setTimeout(() => document.addEventListener("click", function off() { d.remove(); document.removeEventListener("click", off); }), 0);
 }
 
@@ -432,25 +520,18 @@ export async function toggle(btn, getText, opts = {}) {
     }
     const text = typeof getText === "function" ? getText() : getText;
     if (!text?.trim()) return;
-    const fp = set(new FilePlayer(onState));
-    fp.unlock();
-    const ctx = new (self.AudioContext || self.webkitAudioContext)(); ctx.resume(); // unlock audio inside the click
-    if (!(await ready())) { fp.stop(); ctx.close(); return; }
-    if ((await speed()) > 0.8) { // slow device: prepare everything, then play without stops
-      ctx.close();
-      const pop = popup("prepare");
-      let blob;
-      try { blob = await render(text, { ...opts, onProgress: (a, b) => pop.progress(a, b, false) }); }
-      finally { var cancelled = pop.cancelled; pop.close(); }
-      if (cancelled || fp.state === "stopped") { fp.stop(); return; }
-      opts.onAudio?.(blob);
-      await fp.start(blob);
-    } else {
-      ctx.close(); fp.stop();
-      const sp = set(new StreamPlayer(text, opts, onState));
-      sp.ctx.resume();
-      await sp.start();
-    }
+    const sp = set(new StreamPlayer(text, opts, onState));
+    sp.ctx.resume(); // inside the click
+    if (!(await ready())) { sp.stop(); return; }
+    let pop = null; // a slow device: a spinner while enough is prepared to read without stopping
+    sp.onWait = (f) => {
+      if (f >= 1) { pop?.close(); pop = null; return; }
+      if (sp.state === "stopped") return;
+      if (!pop) { pop = popup("prepare"); pop.onCancel = () => sp.stop(); }
+      pop.progress(f, 1, false);
+    };
+    await sp.start();
+    pop?.close();
   } catch (e) {
     console.error("mntts", e); current?.stop();
     alert("Уучлаарай, уншигчийг ачаалж чадсангүй. Дараа дахин оролдоно уу.");
