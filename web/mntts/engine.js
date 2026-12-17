@@ -18,7 +18,8 @@ const WASM = BASE + "ort/ort-wasm-simd-threaded.wasm";
 const GPU_MODEL = BASE + "model.f16w.onnx", GPU_WASM = BASE + "ort/ort-wasm-simd-threaded.asyncify.wasm";
 const GPU_WORKER = new URL(typeof __GPU_WORKER__ === "string" ? __GPU_WORKER__ : "gpuworker.js", import.meta.url).href;
 // true (uncompressed) sizes, written by build.mjs: progress must not trust Content-Length of gzip responses
-const SIZES = typeof __SIZES__ === "object" ? __SIZES__ : { model: 40071592, wasm: 14848852, gpuModel: 61366492, gpuWasm: 28747738 };
+// and transfer sizes (net*: the .wasm comes gzipped, so the popup shows what really goes over the network)
+const SIZES = typeof __SIZES__ === "object" ? __SIZES__ : { model: 40071592, wasm: 14848852, gpuModel: 61366492, gpuWasm: 28747738, netWasm: 3792479, gpuNetWasm: 7101248 };
 const GPU_KEY = "mntts-gpu-v1"; // "no": WebGPU failed or was slow here, use the CPU
 
 // Parallel synthesis: phones get 2 workers, computers 3 (each holds its own copy of the model).
@@ -31,7 +32,7 @@ async function cached(url) {
 }
 async function fetchCached(url, onProgress) {
   const hit = await cached(url);
-  if (hit) { onProgress?.(1, 1); return hit.arrayBuffer(); }
+  if (hit) { onProgress?.(Infinity, Infinity); return hit.arrayBuffer(); } // already here: all of it
   const r = await fetch(url, { mode: "cors" });
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   const total = +r.headers.get("content-length") || 0, parts = [];
@@ -57,8 +58,8 @@ function pick() {
     try {
       gpu = localStorage.getItem(GPU_KEY) !== "no" && !!navigator.gpu && !!(await navigator.gpu.requestAdapter());
     } catch { gpu = false; }
-    return gpu ? { gpu, model: GPU_MODEL, wasm: GPU_WASM, sizes: { model: SIZES.gpuModel, wasm: SIZES.gpuWasm } }
-               : { gpu, model: MODEL, wasm: WASM, sizes: { model: SIZES.model, wasm: SIZES.wasm } };
+    return gpu ? { gpu, model: GPU_MODEL, wasm: GPU_WASM, sizes: { model: SIZES.gpuModel, wasm: SIZES.gpuWasm }, net: { model: SIZES.gpuModel, wasm: SIZES.gpuNetWasm } }
+               : { gpu, model: MODEL, wasm: WASM, sizes: { model: SIZES.model, wasm: SIZES.wasm }, net: { model: SIZES.model, wasm: SIZES.netWasm } };
   })();
   return picking;
 }
@@ -67,15 +68,16 @@ function gpuFailed(why) {
   try { localStorage.setItem(GPU_KEY, "no"); } catch {}
 }
 export async function isDownloaded() { const b = await pick(); return !!(await cached(b.model)) && !!(await cached(b.wasm)); }
-async function downloadMB() { const b = await pick(); return Math.round((b.sizes.model + b.sizes.wasm) / 1e6); }
+async function downloadMB() { const b = await pick(); return Math.round((b.net.model + b.net.wasm) / 1e6); }
 
 // ---------- model ----------
 let loading = null, lexLoading = null;
 function load(onProgress) {
   loading ??= (async () => {
     const b = await pick();
-    const got = { model: 0, wasm: 0 }, total = b.sizes.model + b.sizes.wasm;
-    const prog = k => (g) => { got[k] = Math.min(g, b.sizes[k]); onProgress?.(got.model + got.wasm, total); };
+    // progress in transfer bytes: each file's share done (counted unpacked) times its transfer size
+    const got = { model: 0, wasm: 0 }, total = b.net.model + b.net.wasm;
+    const prog = k => (g) => { got[k] = Math.min(1, g / b.sizes[k]) * b.net[k]; onProgress?.(got.model + got.wasm, total); };
     const [meta, model, wasm] = await Promise.all([
       fetchCached(META).then(b => JSON.parse(new TextDecoder().decode(b))),
       fetchCached(b.model, prog("model")),
@@ -360,15 +362,16 @@ function popup(kind) {
     setTimeout(() => { tip.innerHTML = k % (TIPS.length + 1) === TIPS.length ? INVITE : "💡 " + TIPS[k % (TIPS.length + 1)]; k++; tip.style.opacity = 1; }, 400);
     timer = setTimeout(next, 7000);
   }, 14000);
-  let cancelled = false;
+  let cancelled = false, shown = 0;
   d.querySelector("button").onclick = () => { cancelled = true; close(); api.onCancel?.(); };
   d.addEventListener("cancel", () => { cancelled = true; clearTimeout(timer); api.onCancel?.(); });
   function close() { clearTimeout(timer); if (d.open) d.close(); d.remove(); }
   const api = {
     progress(got, total, mb = true) {
-      const f = total ? Math.min(1, got / total) : 0;
+      // never backwards: estimates change as the speed is measured
+      const f = shown = Math.max(shown, total ? Math.min(1, got / total) : 0);
       d.querySelector(".mntts-bar i").style.width = (f * 100).toFixed(1) + "%";
-      d.querySelector(".mntts-mb").textContent = mb ? `${(got / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(0)} МБ` : "";
+      d.querySelector(".mntts-mb").textContent = mb ? `${(f * total / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(0)} МБ` : "";
       d.querySelector(".mntts-pc").textContent = Math.floor(f * 100) + "%";
     },
     get cancelled() { return cancelled; },

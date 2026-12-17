@@ -17,8 +17,11 @@ rmSync("dist", { recursive: true, force: true });
 mkdirSync(`dist/${ver}/ort`, { recursive: true }); mkdirSync("dist/e", { recursive: true });
 const target = ["es2022", "safari15.4", "chrome100"];
 const ORT = "node_modules/onnxruntime-web/dist/", GPU_WASM = "ort-wasm-simd-threaded.asyncify.wasm";
+// true sizes (what the reader counts) and transfer sizes (the .wasm goes gzipped; the models do not)
+const gzSize = (f) => gzipSync(readFileSync(f), { level: 9 }).length;
 const sizes = { model: statSync(`${model}/model.int8.onnx`).size, wasm: statSync(ORT + "ort-wasm-simd-threaded.wasm").size,
-  gpuModel: statSync(`${model}/model.f16w.onnx`).size, gpuWasm: statSync(ORT + GPU_WASM).size };
+  gpuModel: statSync(`${model}/model.f16w.onnx`).size, gpuWasm: statSync(ORT + GPU_WASM).size,
+  netWasm: gzSize(ORT + "ort-wasm-simd-threaded.wasm"), gpuNetWasm: gzSize(ORT + GPU_WASM) };
 // the WebGPU worker is a file of its own (fetched only on devices with WebGPU)
 const gpuWorker = await build({ entryPoints: ["worker-gpu.js"], bundle: true, minify: true, format: "esm", target, write: false, logLevel: "warning" });
 const gpuCode = gpuWorker.outputFiles[0].contents, gpuName = `gpuworker-${createHash("sha256").update(gpuCode).digest("hex").slice(0, 10)}.js`;
