@@ -33,6 +33,9 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .status{min-height:1.6em;text-align:center;font-weight:600}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
 .small{font-size:14px;padding:8px 12px;min-height:38px}
 .link{word-break:break-all;font-size:14px;background:#9aa6b222;padding:10px;border-radius:8px}
+.red{color:#d32f2f;font-weight:700}@media (prefers-color-scheme:dark){.red{color:#ff6b6b}}
+.save{border:1px solid #9aa6b244;border-radius:12px;padding:12px;margin-top:14px}.save h3{font-size:16px;margin:10px 0 4px}
+.save .row input{flex:2}.save .row button{flex:1}details.login{margin-top:14px}details.login summary{cursor:pointer;color:var(--pri);font-weight:600}
 .steps{display:flex;gap:6px;margin-bottom:6px}.steps i{flex:1;height:4px;border-radius:4px;background:#9aa6b244}.steps i.on{background:var(--pri)}
 </style>
 </head>
@@ -45,9 +48,15 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <h1>Монгол хэлний нээлттэй дуу хоолой 🎙️</h1>
     <p>Та дэлгэцэн дээр гарах өгүүлбэрүүдийг уншиж бичүүлснээр <b>хэн ч чөлөөтэй ашиглах монгол яриа үүсгэгч (TTS)</b> бүтээхэд тусална.</p>
     <p class="mut">Нэг өгүүлбэр ≈ 5–10 секунд. 10 минут уншихад ойролцоогоор 80 өгүүлбэр болно. Хүссэн үедээ зогсоож, дараа нь үргэлжлүүлж болно.</p>
-    <p><b>Бэлтгэл:</b> нам гүм өрөө, утсаа амнаасаа 20–30 см зайтай барих, ердийн хурдаар тод уншина.</p>
+    <p><b>Бэлтгэл:</b> нам гүм өрөө, утсаа амнаасаа 20–30 см зайтай барих, <span class="red">ердийн хурдаар</span> тод уншина.</p>
     <div class="row"><button class="pri" onclick="go('consent')">Эхлэх</button></div>
     <p class="mut" id="resume-hint"></p>
+    <details class="login" id="login-box"><summary>Өмнө нь бичсэн үү? Нэр, нууц үгээрээ үргэлжлүүлэх</summary>
+      <label for="l-name">Бүртгүүлсэн нэр/хоч</label><input id="l-name" autocomplete="off" autocapitalize="off">
+      <label for="l-secret">Нууц үг</label><input id="l-secret" autocomplete="off" autocapitalize="off">
+      <div class="row" style="margin-top:10px"><button class="pri" onclick="loginSecret()">Үргэлжлүүлэх</button></div>
+      <p class="mut" id="l-msg"></p>
+    </details>
   </section>
 
   <!-- 2. consent -->
@@ -88,8 +97,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <div class="meter"><i id="mic-level"></i></div>
     <p class="status" id="mic-status"></p>
     <div class="row"><button class="pri" id="mic-btn" onclick="micCheck()">Шалгах</button><button id="mic-skip" class="hide" onclick="go('record')">Үргэлжлүүлэх</button></div>
-    <div id="resume-box" class="hide"><p class="mut">Дараа үргэлжлүүлэх таны хувийн холбоос (хадгалж аваарай):</p><p class="link" id="resume-link"></p>
-      <button class="small" onclick="copyLink()">Холбоос хуулах</button></div>
+    <div id="resume-box" class="save hide"></div>
   </section>
 
   <!-- 5. record -->
@@ -118,7 +126,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
   <section id="s-done" class="card hide">
     <h2>Баярлалаа! 🙏</h2>
     <p id="d-summary"></p>
-    <p class="mut">Дараа үргэлжлүүлэх холбоос:</p><p class="link" id="d-link"></p>
+    <div id="d-save" class="save"></div>
     <div class="row"><button class="pri" onclick="go('record')">Үргэлжлүүлэн унших</button></div>
   </section>
 </main>
@@ -161,12 +169,69 @@ async function createSpeaker() {
 }
 function setToken(t) {
   S.token = t; localStorage.setItem("mnvoice_token", t);
-  const link = location.origin + location.pathname + "?t=" + encodeURIComponent(t);
-  $("resume-link").textContent = $("d-link").textContent = link;
+  S.link = location.origin + location.pathname + "?t=" + encodeURIComponent(t);
+  history.replaceState(null, "", "?t=" + encodeURIComponent(t));  // so a browser bookmark keeps the link
+  renderSave($("resume-box")); renderSave($("d-save"));
   $("resume-box").classList.remove("hide");
-  history.replaceState(null, "", "?t=" + encodeURIComponent(t));
 }
-function copyLink() { navigator.clipboard?.writeText($("resume-link").textContent); $("mic-status").textContent = "Хуулагдлаа ✓"; }
+// "how to come back" box: bookmark / copy the private link, or set a secret word
+const SAVE_HTML = `<h3>Дараа үргэлжлүүлэхийн тулд хадгалаарай</h3>
+  <p class="mut">1. Хувийн холбоос — хөтөчдөө хавчуулах эсвэл хуулж хаа нэг газар (тэмдэглэл, мессеж) хадгална.</p>
+  <p class="link" data-k="link"></p>
+  <div class="row"><button class="small" onclick="bookmarkLink(this)">⭐ Хөтөчид хадгалах</button><button class="small" onclick="copyLink(this)">📋 Хуулах</button></div>
+  <p class="mut" data-k="lmsg"></p>
+  <p class="mut">2. Эсвэл амархан санах <b>нууц үг</b> (4+ тэмдэгт) хадгалбал дараа нь эхлэл хуудсан дээр <b data-k="name"></b> гэсэн нэр, нууц үгээрээ үргэлжлүүлнэ.</p>
+  <div class="row"><input data-k="secret" autocomplete="off" autocapitalize="off" placeholder="ж: улаан морь 7"><button class="small pri" onclick="saveSecret(this)">Хадгалах</button></div>
+  <p class="mut" data-k="smsg"></p>`;
+const part = (el, k) => el.closest(".save").querySelector(`[data-k="${k}"]`);
+function renderSave(box) {
+  if (!box.innerHTML) box.innerHTML = SAVE_HTML;
+  part(box.firstElementChild, "link").textContent = S.link;
+  part(box.firstElementChild, "name").textContent = "«" + (S.me?.profile?.name || $("p-name").value.trim()) + "»";
+  if (S.me?.has_secret && !part(box.firstElementChild, "smsg").textContent)
+    part(box.firstElementChild, "smsg").textContent = "Нууц үг хадгалагдсан ✓ (солих бол шинээр оруулна уу)";
+}
+async function copyLink(btn) {
+  const msg = part(btn, "lmsg");
+  try { await navigator.clipboard.writeText(S.link); msg.textContent = "Хуулагдлаа ✓ Одоо тэмдэглэл эсвэл мессеждээ буулгаж хадгалаарай."; }
+  catch (e) { getSelection().selectAllChildren(part(btn, "link")); msg.textContent = "Холбоос сонгогдлоо — хуулж аваарай."; }
+}
+async function bookmarkLink(btn) {
+  const msg = part(btn, "lmsg"), mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  if (navigator.share && matchMedia("(pointer:coarse)").matches) {
+    try { await navigator.share({ title: "Монгол дуу хоолой — бичлэг", url: S.link });
+      msg.textContent = "Нээгдсэн цэснээс «Хавчуурга нэмэх» эсвэл тэмдэглэлд хадгалахыг сонгоорой."; return; } catch (e) {}
+  }
+  // browsers do not let a page add bookmarks itself: show the shortcut instead
+  msg.innerHTML = mac ? "<b>⌘ + D</b> дарж энэ хуудсыг хавчуулна уу (iPhone: Хуваалцах ⬆️ → «Хавчуурга нэмэх»)."
+                      : "<b>Ctrl + D</b> дарж энэ хуудсыг хавчуулна уу (утсанд: хөтчийн цэс ⋮ → ☆).";
+}
+async function saveSecret(btn) {
+  const msg = part(btn, "smsg"), secret = part(btn, "secret").value.trim();
+  if ([...secret].length < 4) return msg.textContent = "Нууц үг дор хаяж 4 тэмдэгт байна.";
+  const r = await fetch("api/secret", j({ token: S.token, secret }));
+  const d = await r.json().catch(() => ({}));
+  if (r.ok) { msg.textContent = `Хадгалагдлаа ✓ Дараа нь «${d.name}» нэр, «${secret}» нууц үгээрээ үргэлжлүүлнэ. Мартахгүйн тулд бичиж аваарай.`;
+    document.querySelectorAll('.save [data-k="secret"]').forEach(i => i.value = ""); if (S.me) S.me.has_secret = true; }
+  else msg.textContent = d.error === "secret_taken" ? "Энэ нэр, нууц үг давхардаж байна. Өөр үг сонгоно уу."
+    : d.error === "secret_length" ? "Нууц үг 4–64 тэмдэгт байна." : r.status === 429 ? "Олон удаа оролдлоо. Түр хүлээгээд дахин оролдоно уу." : "Хадгалж чадсангүй. Дахин оролдоно уу.";
+}
+async function loginSecret() {
+  const name = $("l-name").value.trim(), secret = $("l-secret").value.trim(), msg = $("l-msg");
+  if (!name || !secret) return msg.textContent = "Нэр, нууц үгээ хоёуланг нь оруулна уу.";
+  const r = await fetch("api/login", j({ name, secret }));
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) return msg.textContent = r.status === 429 ? "Олон удаа оролдлоо. Хэсэг хүлээгээд дахин оролдоно уу."
+    : "Нэр эсвэл нууц үг таарсангүй. Бүртгүүлэхдээ оруулсан нэрээ яг тэр чигээр нь бичнэ үү.";
+  S.token = d.token; await refreshMe(); setToken(d.token); showWelcomeBack();
+  $("login-box").open = false; $("l-secret").value = ""; msg.textContent = "";
+}
+function showWelcomeBack() {
+  const h = $("resume-hint"); h.textContent = "Тавтай морил, ";
+  const b = document.createElement("b"); b.textContent = S.me.profile.name; h.append(b, `! ${S.me.done} өгүүлбэр бичсэн байна. `);
+  const btn = document.createElement("button"); btn.className = "small pri"; btn.textContent = "Үргэлжлүүлэх"; btn.onclick = () => go("record");
+  h.append(btn);
+}
 
 // ---------- audio capture (lossless PCM -> WAV) ----------
 const WORKLET = `class C extends AudioWorkletProcessor{process(i){if(i[0]&&i[0][0])this.port.postMessage(i[0][0].slice(0));return true}}registerProcessor('cap',C)`;
@@ -312,8 +377,7 @@ document.addEventListener("keydown", e => {
   const t = new URLSearchParams(location.search).get("t") || localStorage.getItem("mnvoice_token");
   if (t) {
     try {
-      S.token = t; await refreshMe(); setToken(t);
-      $("resume-hint").innerHTML = `Тавтай морил, <b>${S.me.profile.name}</b>! ${S.me.done} өгүүлбэр бичсэн байна. <button class="small pri" onclick="go('record')">Үргэлжлүүлэх</button>`;
+      S.token = t; await refreshMe(); setToken(t); showWelcomeBack();
     } catch (e) { localStorage.removeItem("mnvoice_token"); S.token = null; }
   }
   go("welcome");

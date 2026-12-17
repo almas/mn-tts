@@ -67,6 +67,8 @@ type Server struct {
 	scriptIDs []string
 	speakers  map[string]*SpeakerState
 	tokens    map[string]string // token -> speaker_id
+	secrets   map[string]string // hmac(name, secret word) -> speaker_id
+	pepper    []byte
 	rl        *RateLimiter
 }
 
@@ -710,7 +712,11 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.mu.Lock()
+	hasSecret := s.hasSecret(sid)
+	s.mu.Unlock()
 	writeJSON(w, 200, map[string]interface{}{
+		"has_secret": hasSecret,
 		"speaker_id": sid,
 		"profile":    pf,
 		"done":       done,
@@ -1142,6 +1148,9 @@ func main() {
 	if err := srv.loadTokens(); err != nil {
 		log.Fatalf("Failed to load tokens: %v", err)
 	}
+	if err := srv.loadSecrets(); err != nil {
+		log.Fatalf("Failed to load secrets: %v", err)
+	}
 	if err := srv.rebuildState(); err != nil {
 		log.Printf("Warning during rebuild: %v", err)
 	}
@@ -1159,6 +1168,8 @@ func main() {
 	mux.HandleFunc("/api/skip", srv.handleSkip)
 	mux.HandleFunc("/api/miccheck", srv.handleMicCheck)
 	mux.HandleFunc("/api/admin", srv.handleAdmin)
+	mux.HandleFunc("/api/secret", srv.handleSetSecret)
+	mux.HandleFunc("/api/login", srv.handleLogin)
 
 	// Security headers middleware
 	secured := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
