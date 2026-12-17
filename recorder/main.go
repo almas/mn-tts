@@ -34,6 +34,7 @@ type Config struct {
 	DataDir        string
 	ScriptPath     string
 	StaticDir      string
+	TTSDir         string
 	AdminKey       string
 	ConsentVersion string
 	TrustProxy     string
@@ -52,6 +53,7 @@ func loadConfig() Config {
 		DataDir:        get("REC_DATA", "./data"),
 		ScriptPath:     get("REC_SCRIPT", "./script.tsv"),
 		StaticDir:      get("REC_STATIC", "./static"),
+		TTSDir:         get("REC_TTS_DIR", "./tts"),
 		AdminKey:       get("REC_ADMIN_KEY", ""),
 		ConsentVersion: get("REC_CONSENT_VERSION", "cc0-v1"),
 		TrustProxy:     get("REC_TRUST_PROXY", "0"),
@@ -1170,6 +1172,7 @@ func main() {
 	mux.HandleFunc("/api/admin", srv.handleAdmin)
 	mux.HandleFunc("/api/secret", srv.handleSetSecret)
 	mux.HandleFunc("/api/login", srv.handleLogin)
+	mux.HandleFunc("/tts/", srv.handleTTS)
 
 	// Security headers middleware
 	secured := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

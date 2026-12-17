@@ -1,0 +1,12 @@
+<!doctype html><html lang="mn"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Монгол TTS (браузер дотор)</title>
+<style>body{font:17px/1.5 system-ui,sans-serif;max-width:640px;margin:24px auto;padding:0 16px}textarea{width:100%;min-height:140px;font:inherit}button{font:inherit;padding:10px 16px;border-radius:10px}</style>
+<h2>Монгол TTS — таны браузер дотор</h2>
+<textarea id="t">Сайн байна уу? Өнөөдөр 2026 оны 12-р сарын 17. Би Facebook болон YouTube дээр видео оруулсан.</textarea>
+<p><button id="b" type="button"><span class="mntts-ic">🔊</span> <span class="mntts-tx">Сонсох</span></button> <span id="s"></span></p>
+<script type="module">
+import * as tts from "./mntts.js";
+const b = document.getElementById("b");
+b.onclick = () => tts.toggle(b, () => document.getElementById("t").value);
+window.tts = tts;
+</script>

@@ -1,0 +1,9 @@
+{
+  "name": "mntts-web",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": { "esbuild": "^0.25.0" },
+  "dependencies": { "onnxruntime-web": "^1.22.0" }
+}
