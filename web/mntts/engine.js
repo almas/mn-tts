@@ -656,11 +656,12 @@ export async function toggle(btn, getText, opts = {}) {
       fp.unlock(); // inside the click: the phone then lets it play once the file is ready
       const pop = popup("server", btn);
       pop.onCancel = () => fp.stop();
-      let url = null;
-      try { url = await opts.make(() => fp.state === "stopped"); } finally { pop.close(); }
-      if (fp.state === "stopped") return;
-      if (!url) { fp.stop(); alert("Уучлаарай, одоогоор бэлдэж чадсангүй. Дараа дахин оролдоно уу."); return; }
-      await fp.start(url);
+      try { // the popup stays until the sound starts (a live recording: its first sentence)
+        const url = await opts.make(() => fp.state === "stopped");
+        if (fp.state === "stopped") return;
+        if (!url) { fp.stop(); alert("Уучлаарай, одоогоор бэлдэж чадсангүй. Дараа дахин оролдоно уу."); return; }
+        await fp.start(url).catch(e => { if (fp.state !== "stopped") throw e; }); // cancelled: not an error
+      } finally { pop.close(); }
       return;
     }
     if (opts.url) {

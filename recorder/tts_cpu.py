@@ -4,12 +4,13 @@ For readers whose devices are too slow to make a post's audio themselves. The au
 browser engine (web/mntts/engine.js) makes it, with the same ONNX model and tokens.json, the same text
 normalizer (tts/textnorm.py, kept equal to mn-text.js by tools/test_web_text.*), whole sentences, pace 0.75,
 each sentence at peak 0.9 and 0.25 s between sentences. The blog stores the result, so each post version is
-made once. One request at a time; the unit runs it at low CPU priority.
+made once. TTS_WORKERS readers at a time (more wait in line); POST /synth?stream=1 sends each sentence as
+it is made. GET /health: {"workers", "busy"}. The unit runs it at low CPU priority.
 
   TTS_MODEL=/opt/mnvoice/tts/v1/model.int8.onnx TTS_THREADS=4 python3 tts_cpu.py   (127.0.0.1:7864)
   python3 tts_cpu.py --bench "text"   speed check
 """
-import io, json, os, sys, threading, time, wave
+import io, json, os, queue, struct, sys, threading, time, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,6 +31,11 @@ opt.intra_op_num_threads = int(os.environ.get("TTS_THREADS", "4"))
 opt.inter_op_num_threads = 1
 opt.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 sess = ort.InferenceSession(MODEL, opt, providers=["CPUExecutionProvider"])
+# Readers at the same time: one model session each (TTS_WORKERS); more wait in line for a free one.
+WORKERS = max(1, int(os.environ.get("TTS_WORKERS", "1")))
+free: "queue.Queue[ort.InferenceSession]" = queue.Queue()
+for _s in [sess] + [ort.InferenceSession(MODEL, opt, providers=["CPUExecutionProvider"]) for _ in range(WORKERS - 1)]:
+    free.put(_s)
 SID = META["speakers"][META["default_speaker"]]
 NOISE, _, NOISE_W = META["scales"]
 NOISE_W = 0.0  # no random tempo: at the model's 0.3 the same sentence varied by up to 25% (engine.js NOISE_W)
@@ -61,18 +67,18 @@ def letters_per_sec(wav: np.ndarray, letters: int) -> float:
     return letters / voiced if voiced else 0.0
 
 
-def run(ids: list[int], length: float) -> np.ndarray:
-    out = sess.run(None, {"input": np.array([ids], np.int64), "input_lengths": np.array([len(ids)], np.int64),
+def run(ids: list[int], length: float, s=None) -> np.ndarray:
+    out = (s or sess).run(None, {"input": np.array([ids], np.int64), "input_lengths": np.array([len(ids)], np.int64),
                           "scales": np.array([NOISE, length, NOISE_W], np.float32), "sid": np.array([SID], np.int64)})
     return out[0].reshape(-1).astype(np.float32)
 
 
-def synth(sentence: str) -> np.ndarray:
+def synth(sentence: str, s=None) -> np.ndarray:
     ids = to_ids(sentence)
     if len(ids) < 3:
         return np.zeros(0, np.float32)
     k, letters = 1.0, sum(c.isalpha() for c in sentence)
-    wav = run(ids, 1 / PACE)
+    wav = run(ids, 1 / PACE, s)
     for _ in range(2):  # the tempo does not follow the length scale exactly: a second try if needed
         r = letters_per_sec(wav, letters)
         if letters < 8 or not r or RATE_LO <= r <= RATE_HI:
@@ -81,29 +87,44 @@ def synth(sentence: str) -> np.ndarray:
         if abs(k2 - k) < 0.03:
             break
         k = k2
-        wav = run(ids, k / PACE)
+        wav = run(ids, k / PACE, s)
     return wav
 
 
-def render(text: str) -> bytes:
+def pieces(text: str, s=None):
+    """16-bit PCM, sentence by sentence (each followed by its gap)."""
     gap = np.zeros(int(SR * GAP), np.float32)
-    parts = []
-    for s in split_sentences(normalize(text)):
-        w = synth(s)
+    for sentence in split_sentences(normalize(text)):
+        w = synth(sentence, s)
         if len(w):
             peak = float(np.abs(w).max())
-            parts += [w * (PEAK / peak) if peak > 0 else w, gap]
-    wav = np.concatenate(parts) if parts else np.zeros(0, np.float32)
-    pcm = (np.clip(wav, -1, 1) * 32767).astype("<i2").tobytes()
+            w = np.concatenate([w * (PEAK / peak) if peak > 0 else w, gap])
+            yield (np.clip(w, -1, 1) * 32767).astype("<i2").tobytes()
+
+
+def render(text: str, s=None) -> bytes:
+    pcm = b"".join(pieces(text, s))
     buf = io.BytesIO()
     with wave.open(buf, "wb") as f:
         f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR); f.writeframes(pcm)
     return buf.getvalue()
 
 
+busy = 0
+
+
 class H(BaseHTTPRequestHandler):
+    def do_GET(self):  # /health: {"workers", "busy"} (busy above workers: readers waiting in line)
+        if self.path != "/health":
+            return self.send_error(404)
+        body = json.dumps({"workers": WORKERS, "busy": busy}).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
     def do_POST(self):
-        if self.path != "/synth":
+        global busy
+        path, _, query = self.path.partition("?")
+        if path != "/synth":
             return self.send_error(404)
         n = int(self.headers.get("Content-Length") or 0)
         try:
@@ -112,10 +133,27 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return self.send_error(400)
         with lock:
-            body = render(text)
-        self.send_response(200)
-        self.send_header("Content-Type", "audio/wav"); self.send_header("Content-Length", str(len(body)))
-        self.end_headers(); self.wfile.write(body)
+            busy += 1
+        s = free.get()
+        try:
+            if "stream=1" in query.split("&"):
+                # sound as it is made: a WAV header of unknown length, then each sentence (closed at the end)
+                self.send_response(200); self.send_header("Content-Type", "audio/wav"); self.end_headers()
+                self.wfile.write(b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVEfmt " +
+                                 struct.pack("<IHHIIHH", 16, 1, 1, SR, SR * 2, 2, 16) + b"data" + struct.pack("<I", 0xFFFFFFFF))
+                for pcm in pieces(text, s):
+                    self.wfile.write(pcm); self.wfile.flush()  # the reader left: BrokenPipeError ends it
+                return
+            body = render(text, s)
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav"); self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            free.put(s)
+            with lock:
+                busy -= 1
 
     def log_message(self, fmt, *a):
         sys.stderr.write("tts %s\n" % (fmt % a))
