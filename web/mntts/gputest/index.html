@@ -7,6 +7,7 @@
 <button data-ep="wasm" data-m="int8">1b. CPU, нэг thread, int8 (харьцуулах)</button>
 <button data-ep="webgpu" data-m="fp32">2. GPU (WebGPU), fp32 — 121 МБ татна</button>
 <button data-ep="webgpu" data-m="int8">3. GPU (WebGPU), int8 — 40 МБ</button>
+<button data-ep="webgpu" data-m="f16w">4. GPU (WebGPU), fp16 жин — 61 МБ (шинэ)</button>
 <pre id="o"></pre>
 <script type="module">
 import { normalize, splitSentences, toIds } from "./mn-text.js";
@@ -37,7 +38,7 @@ for (const b of document.querySelectorAll("button[data-ep]")) b.onclick = async 
     ort.env.wasm.numThreads = 1;
     const meta = await (await fetch("../v1/tokens.json")).json();
     let t = performance.now();
-    const model = new Uint8Array(await (await fetch(m === "fp32" ? "../v1/model.onnx" : "../v1/model.int8.onnx")).arrayBuffer());
+    const model = new Uint8Array(await (await fetch({ fp32: "../v1/model.onnx", f16w: "../v1/model.f16w.onnx" }[m] || "../v1/model.int8.onnx")).arrayBuffer());
     log(`татсан: ${((performance.now() - t) / 1000).toFixed(1)} с`);
     t = performance.now();
     const s = await ort.InferenceSession.create(model, { executionProviders: [ep], graphOptimizationLevel: "all" });

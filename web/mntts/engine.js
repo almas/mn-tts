@@ -13,9 +13,13 @@ const BASE = new URL("../v1/", import.meta.url).href;
 const MODEL = BASE + "model.int8.onnx", META = BASE + "tokens.json", LEX = BASE + "en_mn.json";
 const CACHE = "mntts-v1";
 const WASM = BASE + "ort/ort-wasm-simd-threaded.wasm";
+// The GPU path (WebGPU): fp32 compute, weights stored as fp16 (int8 is slow on GPUs). On a phone GPU it
+// was 3x faster than all CPU workers together (RTF 0.6 against 1.7).
+const GPU_MODEL = BASE + "model.f16w.onnx", GPU_WASM = BASE + "ort/ort-wasm-simd-threaded.asyncify.wasm";
+const GPU_WORKER = new URL(typeof __GPU_WORKER__ === "string" ? __GPU_WORKER__ : "gpuworker.js", import.meta.url).href;
 // true (uncompressed) sizes, written by build.mjs: progress must not trust Content-Length of gzip responses
-const SIZES = typeof __SIZES__ === "object" ? __SIZES__ : { model: 40071592, wasm: 14848852 };
-const MODEL_MB = Math.round((SIZES.model + SIZES.wasm) / 1e6);
+const SIZES = typeof __SIZES__ === "object" ? __SIZES__ : { model: 40071592, wasm: 14848852, gpuModel: 61366492, gpuWasm: 28747738 };
+const GPU_KEY = "mntts-gpu-v1"; // "no": WebGPU failed or was slow here, use the CPU
 
 // Parallel synthesis: phones get 2 workers, computers 3 (each holds its own copy of the model).
 const MOBILE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && screen.width < 900);
@@ -45,19 +49,50 @@ async function fetchCached(url, onProgress) {
   } catch { /* private mode or quota: works, just not kept */ }
   return buf;
 }
-export async function isDownloaded() { return !!(await cached(MODEL)) && !!(await cached(WASM)); }
+// Which way this device makes speech: the GPU when it has WebGPU (and it worked before), else CPU workers.
+let picking = null;
+function pick() {
+  picking ??= (async () => {
+    let gpu = false;
+    try {
+      gpu = localStorage.getItem(GPU_KEY) !== "no" && !!navigator.gpu && !!(await navigator.gpu.requestAdapter());
+    } catch { gpu = false; }
+    return gpu ? { gpu, model: GPU_MODEL, wasm: GPU_WASM, sizes: { model: SIZES.gpuModel, wasm: SIZES.gpuWasm } }
+               : { gpu, model: MODEL, wasm: WASM, sizes: { model: SIZES.model, wasm: SIZES.wasm } };
+  })();
+  return picking;
+}
+function gpuFailed(why) {
+  console.warn("mntts: WebGPU off for this browser:", why);
+  try { localStorage.setItem(GPU_KEY, "no"); } catch {}
+}
+export async function isDownloaded() { const b = await pick(); return !!(await cached(b.model)) && !!(await cached(b.wasm)); }
+async function downloadMB() { const b = await pick(); return Math.round((b.sizes.model + b.sizes.wasm) / 1e6); }
 
 // ---------- model ----------
 let loading = null, lexLoading = null;
 function load(onProgress) {
   loading ??= (async () => {
-    const got = { model: 0, wasm: 0 }, total = SIZES.model + SIZES.wasm;
-    const prog = k => (g) => { got[k] = Math.min(g, SIZES[k]); onProgress?.(got.model + got.wasm, total); };
+    const b = await pick();
+    const got = { model: 0, wasm: 0 }, total = b.sizes.model + b.sizes.wasm;
+    const prog = k => (g) => { got[k] = Math.min(g, b.sizes[k]); onProgress?.(got.model + got.wasm, total); };
     const [meta, model, wasm] = await Promise.all([
       fetchCached(META).then(b => JSON.parse(new TextDecoder().decode(b))),
-      fetchCached(MODEL, prog("model")),
-      fetchCached(WASM, prog("wasm")),
+      fetchCached(b.model, prog("model")),
+      fetchCached(b.wasm, prog("wasm")),
     ]);
+    if (b.gpu) {
+      try {
+        const src = await (await fetch(GPU_WORKER, { mode: "cors" })).text();
+        const w = new Pool(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+        w.gpu = true;
+        await w.call({ init: true, model, wasm });
+        return { meta, pool: [w] };
+      } catch (e) {
+        gpuFailed(e?.message || e); picking = null; loading = null;
+        return load(onProgress); // the CPU files next
+      }
+    }
     // the worker code is bundled into this file (a worker must be same-origin; a blob URL is)
     const url = URL.createObjectURL(new Blob([__WORKER_SRC__], { type: "text/javascript" }));
     const pool = [];
@@ -84,6 +119,7 @@ function lexicon() {
 class Pool {
   constructor(url) { this.w = new Worker(url, { type: "module" }); this.n = 0; this.wait = new Map(); this.busy = 0;
     this.w.onmessage = ({ data }) => { const p = this.wait.get(data.id); this.wait.delete(data.id); this.busy--;
+      if (data.ms && data.wav) { this.lat = (this.lat || 0) + data.ms / 1000; this.aud = (this.aud || 0) + data.wav.length / 22050; }
       data.error ? p.reject(new Error(data.error)) : p.resolve(data.wav); };
     this.w.onerror = (e) => { for (const p of this.wait.values()) p.reject(new Error(e.message || "worker")); this.wait.clear(); }; }
   call(msg) { const id = ++this.n; this.busy++;
@@ -101,6 +137,8 @@ async function synth(sentence, { speaker, speed = 1 } = {}) {
   const slow = +(globalThis.localStorage?.getItem("mntts-slow") || 0), t0 = performance.now(); // testing: act like a slower device
   const out = await w.call({ ids, sid, scales: [noise, 1 / (speed * PACE), noiseW] });
   if (slow > 1) await new Promise(r => setTimeout(r, (performance.now() - t0) * (slow - 1)));
+  // a weak GPU can be slower than the CPU workers: then this browser uses the CPU next time
+  if (w.gpu && w.aud > 20 && w.lat / w.aud > 1.4 && !w.judged) { w.judged = true; gpuFailed(`slow: RTF ${(w.lat / w.aud).toFixed(2)}`); }
   return out;
 }
 
@@ -307,7 +345,7 @@ function popup(kind) {
   if (!document.getElementById("mntts-css")) {
     const s = document.createElement("style"); s.id = "mntts-css"; s.textContent = CSS; document.head.append(s);
   }
-  const [title, lead] = TEXT[kind](Math.round((SIZES.model + SIZES.wasm) / 1e6));
+  const [title, lead] = TEXT[kind](dlMB);
   const d = document.createElement("dialog"); d.className = "mntts-dlg";
   d.innerHTML = `<h3><span class="mntts-spin"></span><span></span></h3><p class="mntts-lead"></p>
 <div class="mntts-bar"><i></i></div><div class="mntts-num"><span class="mntts-mb"></span><span class="mntts-pc">0%</span></div>
@@ -340,8 +378,10 @@ function popup(kind) {
 }
 
 // The model, with the download popup the first time. false when the reader cancelled.
+let dlMB = 55;
 async function ready() {
   if (await isDownloaded()) { await load(); return true; }
+  dlMB = await downloadMB();
   const pop = popup("download");
   try { await load((g, t) => pop.progress(g, t)); return !pop.cancelled; } finally { pop.close(); }
 }
