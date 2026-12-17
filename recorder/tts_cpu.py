@@ -32,7 +32,7 @@ opt.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 sess = ort.InferenceSession(MODEL, opt, providers=["CPUExecutionProvider"])
 SID = META["speakers"][META["default_speaker"]]
 NOISE, _, NOISE_W = META["scales"]
-NOISE_W = min(NOISE_W, 0.1)  # random tempo is drawn per sentence: at 0.3 sentences differ by up to 25% (engine.js NOISE_W)
+NOISE_W = 0.0  # no random tempo: at the model's 0.3 the same sentence varied by up to 25% (engine.js NOISE_W)
 SR = META["sample_rate"]
 lock = threading.Lock()
 
@@ -47,13 +47,42 @@ def to_ids(sentence: str) -> list[int]:  # = toIds in mn-text.js
     return ids
 
 
+# The model reads some sentences far faster (or slower) than the rest: up to twice the usual letters per second.
+# Such a sentence is made again at a tempo that brings it back into the band (engine.js tempoFix).
+RATE_LO, RATE_HI, RATE_TO_LO, RATE_TO_HI = 11.0, 17.0, 12.0, 15.5  # letters per second of sound, at PACE
+
+
+def letters_per_sec(wav: np.ndarray, letters: int) -> float:
+    f = int(SR * 0.02); n = len(wav) // f
+    if n == 0 or letters == 0:
+        return 0.0
+    e = np.sqrt((wav[:n * f].reshape(n, f) ** 2).mean(1))
+    voiced = (e > e.max() * 0.018).sum() * 0.02
+    return letters / voiced if voiced else 0.0
+
+
+def run(ids: list[int], length: float) -> np.ndarray:
+    out = sess.run(None, {"input": np.array([ids], np.int64), "input_lengths": np.array([len(ids)], np.int64),
+                          "scales": np.array([NOISE, length, NOISE_W], np.float32), "sid": np.array([SID], np.int64)})
+    return out[0].reshape(-1).astype(np.float32)
+
+
 def synth(sentence: str) -> np.ndarray:
     ids = to_ids(sentence)
     if len(ids) < 3:
         return np.zeros(0, np.float32)
-    out = sess.run(None, {"input": np.array([ids], np.int64), "input_lengths": np.array([len(ids)], np.int64),
-                          "scales": np.array([NOISE, 1 / PACE, NOISE_W], np.float32), "sid": np.array([SID], np.int64)})
-    return out[0].reshape(-1).astype(np.float32)
+    k, letters = 1.0, sum(c.isalpha() for c in sentence)
+    wav = run(ids, 1 / PACE)
+    for _ in range(2):  # the tempo does not follow the length scale exactly: a second try if needed
+        r = letters_per_sec(wav, letters)
+        if letters < 8 or not r or RATE_LO <= r <= RATE_HI:
+            break
+        k2 = min(2.5, max(0.75, k * r / (RATE_TO_HI if r > RATE_HI else RATE_TO_LO)))
+        if abs(k2 - k) < 0.03:
+            break
+        k = k2
+        wav = run(ids, k / PACE)
+    return wav
 
 
 def render(text: str) -> bytes:

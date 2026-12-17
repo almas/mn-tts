@@ -129,18 +129,37 @@ class Pool {
     return new Promise((resolve, reject) => { this.wait.set(id, { resolve, reject }); this.w.postMessage({ ...msg, id }); }); }
   kill() { this.w.terminate(); }
 }
+// Letters per second of sound (pauses left out), at PACE. The model's usual band; outside it a sentence is remade.
+const RATE_LO = 11, RATE_HI = 17, RATE_TO_LO = 12, RATE_TO_HI = 15.5;
+function lettersPerSec(wav, sr, letters) {
+  const f = Math.round(sr * 0.02), n = Math.floor(wav.length / f), e = new Float32Array(n);
+  let max = 0;
+  for (let i = 0; i < n; i++) { let q = 0; for (let j = i * f; j < (i + 1) * f; j++) q += wav[j] * wav[j]; e[i] = Math.sqrt(q / f); if (e[i] > max) max = e[i]; }
+  let v = 0; for (let i = 0; i < n; i++) if (e[i] > max * 0.018) v++;
+  return v ? letters / (v * 0.02) : 0;
+}
 // Hand a sentence to the least busy worker.
 async function synth(sentence, { speaker, speed = 1 } = {}) {
   const { meta, pool } = await load();
   const ids = toIds(sentence, meta);
   if (ids.length < 3) return new Float32Array(0);
   const sid = meta.speakers[speaker] ?? meta.speakers[meta.default_speaker];
-  // noiseW (random tempo) is drawn anew for each sentence: at the model's 0.3 one sentence came out up to 25%
-  // faster than the next; at 0.1 it differs by under 5%.
+  // noiseW (random tempo) would be drawn anew for each sentence: at the model's 0.3 the same sentence varied by
+  // up to 25%. Without it a sentence is always read alike, and tempoFix below can correct it exactly.
   const [noise] = meta.scales, noiseW = Math.min(meta.scales[2], NOISE_W);
   const w = pool.reduce((a, b) => (b.busy < a.busy ? b : a));
   const slow = +(globalThis.localStorage?.getItem("mntts-slow") || 0), t0 = performance.now(); // testing: act like a slower device
-  const out = await w.call({ ids, sid, scales: [noise, 1 / (speed * PACE), noiseW] });
+  let k = 1, out = await w.call({ ids, sid, scales: [noise, 1 / (speed * PACE), noiseW] });
+  // The model reads some sentences up to twice as fast (or much slower) as the rest: heard as sudden jumps in
+  // speed. Such a sentence is made again at a tempo that brings it into the band (recorder/tts_cpu.py alike).
+  const letters = (sentence.match(/\p{L}/gu) || []).length, sr = meta.sample_rate;
+  for (let t = 0; t < 2 && letters >= 8; t++) { // the tempo does not follow the length scale exactly: a 2nd try
+    const r = lettersPerSec(out, sr, letters);
+    if (!r || (r >= RATE_LO && r <= RATE_HI)) break;
+    const k2 = Math.min(2.5, Math.max(0.75, k * r / (r > RATE_HI ? RATE_TO_HI : RATE_TO_LO)));
+    if (Math.abs(k2 - k) < 0.03) break;
+    k = k2; out = await w.call({ ids, sid, scales: [noise, k / (speed * PACE), noiseW] });
+  }
   if (slow > 1) await new Promise(r => setTimeout(r, (performance.now() - t0) * (slow - 1)));
   // a weak GPU can be slower than the CPU workers: then this browser uses the CPU next time
   if (w.gpu && w.aud > 20 && w.lat / w.aud > 1.4 && !w.judged) { w.judged = true; gpuFailed(`slow: RTF ${(w.lat / w.aud).toFixed(2)}`); }
@@ -202,7 +221,7 @@ export async function render(text, { onProgress, ...opts } = {}) {
 // ---------- reading speed (kept per browser) ----------
 // The model speaks fast; readers liked 0.75 of it best, so that is the normal pace (1×). The voice is made at
 // this pace (natural pitch). Changing it changes the recordings: keep the blog's ttsVoice in step (tts.go).
-const PACE = 0.75, NOISE_W = 0.1;
+const PACE = 0.75, NOISE_W = 0;
 const RATES = [0.75, 0.85, 1, 1.15, 1.3];
 function rate() { const r = +(localStorage.getItem("mntts-rate2") || 1); return RATES.includes(r) ? r : 1; }
 
@@ -272,8 +291,8 @@ class StreamPlayer {
       if (doneSec > 0) {
         const wall = (performance.now() - t0) / 1000;
         // seconds of speech made per second: all workers together (they never share perfectly)
-        // (0.75: phones slow down when warm, other tabs take turns)
-        const g = Math.max(doneSec / wall, (aud / lat) * pool.length * 0.8) * 0.75;
+        // (0.68: phones slow down when warm, other tabs take turns, and a remade sentence (tempo) costs more)
+        const g = Math.max(doneSec / wall, (aud / lat) * pool.length * 0.8) * 0.68;
         const rest = (total - doneChars) * (doneSec / doneChars);
         const need = Math.min(rest * Math.max(0, 1 / g - 1) + 3, doneSec + rest); stats.g = g;
         if (doneSec >= need) break;
@@ -439,7 +458,8 @@ export async function prepare(text, kind = "publish") {
 // ---------- floating mini player while a voice plays (drag it anywhere; the place is kept) ----------
 const BAR_CSS = `.mntts-bar2{position:fixed;z-index:60;display:flex;align-items:center;gap:4px;padding:5px 6px 5px 4px;border-radius:30px;
 background:var(--ac,#2a7);color:#fff;box-shadow:0 6px 22px #0005,0 0 0 3px color-mix(in srgb,var(--ac,#2a7) 30%,transparent);
-font:600 14px/1 system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;animation:mntts-in .25s ease-out}
+font:600 14px/1 system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;animation:mntts-in .25s ease-out;
+opacity:.75;transition:opacity .2s}.mntts-bar2:hover,.mntts-bar2:active,.mntts-bar2:has(:focus-visible),.mntts-bar2.drag{opacity:1}
 @keyframes mntts-in{from{transform:translateY(16px);opacity:0}}
 .mntts-bar2 .grip{width:16px;height:30px;display:flex;align-items:center;justify-content:center;cursor:grab;opacity:.75}
 .mntts-bar2 .grip svg{width:10px;height:18px}
@@ -451,7 +471,7 @@ font:600 14px/1 system-ui,sans-serif;touch-action:none;user-select:none;-webkit-
 .mntts-bar2 button:hover{background:#fff5}.mntts-bar2 button svg{width:20px;height:20px}
 .mntts-bar2 .spd{width:auto;min-width:46px;padding:0 9px;border-radius:19px;gap:4px;font-size:13.5px}
 .mntts-bar2 .spd svg{width:16px;height:16px}
-.mntts-bar2.drag{cursor:grabbing;opacity:.92}
+.mntts-bar2.drag{cursor:grabbing}
 .mntts-set{position:fixed;z-index:61;margin:0;border:0;border-radius:14px;padding:14px 14px 10px;
 width:min(300px,calc(100vw - 20px));background:var(--bg,#fff);color:var(--fg,#222);box-shadow:0 8px 30px #0005;font:15px/1.4 system-ui,sans-serif}
 .mntts-set b{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--soft,#666);font-weight:600;margin:2px 0 8px}
