@@ -31,7 +31,8 @@ format is accepted (ffmpeg, bundled through imageio-ffmpeg if none is installed)
 | BuzzASR/mongolian (STT) | MIT (base Whisper: MIT) | yes |
 | Silero VAD, CTranslate2 | MIT | yes |
 | MMS-TTS mon (`--backend mms`, optional, not downloaded by default) | **CC-BY-NC 4.0** | **no** |
-| Bokhbat/mongolian-vits-tts (default TTS) | Apache-2.0 | yes |
+| Bokhbat/mongolian-vits-tts (base TTS model) | Apache-2.0 | yes |
+| Fine-tuned TTS weights (`tts-vits-round2` release, default) | Apache-2.0 | yes |
 | Common Voice Mongolian (TTS fine-tuning data, `recording/script.tsv` sentences) | CC0 | yes |
 | CMUdict (`third_party/cmudict`, English words in TTS) | BSD-2-Clause | yes |
 | coqui-tts (VITS runtime) | MPL-2.0 | yes |
@@ -44,7 +45,7 @@ Rejected on license grounds: OronTTS (labelled MIT, but fine-tuned from F5-TTS v
 Base, whose weights are CC-BY-NC). No permissively licensed Mongolian TTS of
 good quality existed, so this repo fine-tunes the Apache VITS on CC0 speech
 (`tts/prep_cv_voices.py`, `tts/finetune_vits.py`) and collects more with the
-volunteer recorder below. Trained weights will be attached to GitHub releases.
+volunteer recorder below. Trained weights are attached to GitHub releases.
 
 ## How each tool works
 
@@ -63,8 +64,10 @@ into sentences. English words are read through CMUdict mapped to Cyrillic
 (VITS: `VITS_NOISE`/`VITS_NOISE_W` 0.3/0.3, CER 29.5% → 19.3%; MMS: `MMS_NOISE`/`MMS_NOISE_W`
 0.4/0.5, 15.3% → 11.6%). The VITS weights are fine-tuned on Common Voice 24 (CC0,
 23 speakers, ~25 h): round-trip CER over 4 voices × 60 sentences is 16.1%
-(round 1, 3 voices: 20.7%; base model: ~41%). If `models/vits_round2_best.pth`
-exists it is used; `MN_TTS_VITS_CKPT` selects another checkpoint.
+(round 1, 3 voices: 20.7%; base model: ~41%). The weights are a
+[GitHub release](https://github.com/almas/mn-voice-ocr/releases/tag/tts-vits-round2)
+(Apache-2.0, as a derivative of the base model), downloaded by `scripts/setup.sh`
+to `models/vits_round2_best.pth`; `MN_TTS_VITS_CKPT` selects another checkpoint.
 
 **OCR.** A vertical column rotated 90° counter-clockwise reads left-to-right,
 exactly as the font shapes text horizontally, so the recognizer is a horizontal
