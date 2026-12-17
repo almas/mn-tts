@@ -2,7 +2,8 @@ package main
 
 // Serves the in-browser TTS (web/mntts/dist) under /tts/: the engine, the WASM runtime and the model.
 // Blogs live on *.blogmn.net subdomains and load it from www.blogmn.net/voice/tts/, so it answers CORS
-// for those origins. Files are versioned by directory (v1/, v2/ ...), hence immutable caching.
+// for those origins. The engine (e/mntts-<hash>.js) and the model (v1/, v2/ ...) never change under
+// one name, hence immutable caching; only the loader mntts.js and pages are checked every time.
 
 import (
 	"net/http"
@@ -50,7 +51,7 @@ func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
 	if t, ok := ttsTypes[ext]; ok {
 		h.Set("Content-Type", t)
 	}
-	if ext == ".html" {
+	if ext == ".html" || path.Base(rel) == "mntts.js" { // pages and the loader that names the current engine
 		h.Set("Cache-Control", "no-cache")
 	} else {
 		h.Set("Cache-Control", "public, max-age=31536000, immutable")
