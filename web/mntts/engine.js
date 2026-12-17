@@ -167,6 +167,12 @@ function leveled(wav) { // the model's loudness varies: bring each piece to the 
   for (let i = 0; i < wav.length; i++) out[i] = wav[i] * g;
   return out;
 }
+// Pieces wait as 16-bit samples: half the memory of float (a long post is many minutes of audio)
+const toI16 = (f) => { const o = new Int16Array(f.length); for (let i = 0; i < f.length; i++) o[i] = Math.max(-1, Math.min(1, f[i])) * 32767; return o; };
+const toF32 = (a) => { const o = new Float32Array(a.length); for (let i = 0; i < a.length; i++) o[i] = a[i] / 32767; return o; };
+// How far synthesis may run ahead of what is heard, once playing: making the whole post at full speed
+// heated phones until they stopped, blanked the screen or closed the browser.
+const LEAD = 60;
 function wavBlob(chunks, sr) { // 16-bit mono PCM
   const gap = Math.round(sr * GAP), n = chunks.reduce((s, c) => s + c.length + gap, 0);
   const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
@@ -176,7 +182,8 @@ function wavBlob(chunks, sr) { // 16-bit mono PCM
   v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
   let o = 44;
   for (const c of chunks) {
-    for (const x of c) { v.setInt16(o, Math.max(-1, Math.min(1, x)) * 32767, true); o += 2; }
+    if (c instanceof Int16Array) { new Int16Array(buf, o, c.length).set(c); o += c.length * 2; }
+    else for (const x of c) { v.setInt16(o, Math.max(-1, Math.min(1, x)) * 32767, true); o += 2; }
     o += gap * 2;
   }
   return new Blob([buf], { type: "audio/wav" });
@@ -241,11 +248,15 @@ class StreamPlayer {
         lat += (performance.now() - t) / 1000; aud += w.length / this.sr; return w;
       })());
       for (let i = 0; i < n; i++) {
-        if (this.state === "stopped" && !this.opts.onAudio) return false;
+        // stopped: stop working (the recording is stored only when one is read to the end)
+        if (this.state === "stopped") return false;
+        // playing (or paused): stay at most LEAD seconds ahead of the listener
+        while (this.started && this.state !== "stopped" && this.lead(ready, i) > LEAD) await this.tick(3000);
+        if (this.state === "stopped") return false;
         for (let j = i; j < Math.min(n, i + ahead); j++) job(j);
         const raw = await jobs[i]; jobs[i] = null;
-        ready[i] = raw.length ? leveled(raw) : null;
-        doneChars += this.sents[i].length; doneSec += raw.length / this.sr + GAP;
+        ready[i] = raw.length ? toI16(leveled(raw)) : null;
+        doneChars += this.sents[i].length; doneSec += raw.length / this.sr + GAP; stats.made = doneSec;
         wake();
       }
       return true;
@@ -273,20 +284,22 @@ class StreamPlayer {
     this.onWait?.(1);
     stats.wait = (performance.now() - t0) / 1000;
     this.when = this.ctx.currentTime + 0.05;
+    this.started = true; this.next = 0;
     this.set("playing");
     for (let i = 0; i < n && this.state !== "stopped"; i++) {
       while (!(i in ready)) { if (this.err) throw this.err; await next(); }
       if (this.state === "stopped") break;
       const wav = ready[i];
       if (!wav) continue;
-      const buf = this.ctx.createBuffer(1, wav.length, this.sr); buf.getChannelData(0).set(wav);
+      const buf = this.ctx.createBuffer(1, wav.length, this.sr); buf.getChannelData(0).set(toF32(wav));
+      this.next = i + 1;
       const src = this.ctx.createBufferSource(); src.buffer = buf; src.connect(this.out);
       const r = rate(); src.playbackRate.value = r;
       const late = this.ctx.currentTime + 0.02 - this.when; // > 0: the reading stopped and waited
       if (late > 0 && i > 0) { stats.stalls++; stats.stalled += late; }
       this.when = Math.max(this.when, this.ctx.currentTime + 0.02);
       src.start(this.when); this.when += (buf.duration + GAP) / r;
-      this.sources = this.sources.filter(x => x.ended !== true).concat(src); src.onended = () => (src.ended = true);
+      this.sources = this.sources.filter(x => x.ended !== true).concat(src); src.onended = () => { src.ended = true; this.wakeTick?.(); };
       // Queue only a little while the page is visible, so a new speed is heard soon. With the screen off,
       // timers barely run: then queue all that is ready, so the reading does not stop.
       while (this.state !== "stopped" && !document.hidden && this.when - this.ctx.currentTime > 3) await new Promise(r => setTimeout(r, 200));
@@ -295,7 +308,14 @@ class StreamPlayer {
     const left = this.when - this.ctx.currentTime;
     setTimeout(() => { if (this.state !== "stopped") this.stop(); }, Math.max(0, left * 1000));
   }
-  set(s) { this.state = s; this.onState?.(s); }
+  // seconds made but not heard yet: queued in the audio context, plus pieces ready but not queued
+  lead(ready, upto) {
+    let s = Math.max(0, this.when - this.ctx.currentTime);
+    for (let k = this.next; k < upto; k++) if (ready[k]) s += ready[k].length / this.sr + GAP;
+    return s;
+  }
+  tick(ms) { return new Promise(r => { const t = setTimeout(r, ms); this.wakeTick = () => { clearTimeout(t); r(); }; }); }
+  set(s) { this.state = s; this.onState?.(s); this.wakeTick?.(); }
   pause() { if (this.state === "playing") { this.ctx.suspend(); this.set("paused"); } }
   resume() { if (this.state === "paused") { this.ctx.resume(); this.set("playing"); } }
   stop() { if (this.state === "stopped") return; this.set("stopped"); this.sources.forEach(s => { try { s.stop(); } catch {} }); this.ctx.close();
