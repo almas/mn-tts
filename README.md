@@ -3,12 +3,6 @@
 Cyrillic text → speech, light enough to run on a server CPU or in the visitor's browser, plus a
 phone-first web recorder that collects CC0 voice recordings from volunteers to train it further.
 
-Part of a set of small Mongolian voice tools:
-
-- **mn-tts** (this repo): text to speech and the volunteer voice recorder
-- [mn-stt](https://github.com/almas/mn-stt): speech recognition (the recorder's upload check and the TTS round-trip test use it)
-- [mn-voice-ocr](https://github.com/almas/mn-voice-ocr): traditional-script OCR (the original repo these were split from, with the full shared history)
-
 | What it does | Engine | Measured |
 |---|---|---|
 | Cyrillic text → speech; numbers, dates, times, %, ₮, acronyms and English words normalized | Mongolian VITS (Apache-2.0, default), fine-tuned on CC0 Common Voice; MMS-TTS optional (non-commercial) | Round-trip intelligibility (TTS → STT CER): base VITS ~41% → **16.1%** after fine-tuning (round 2) |
@@ -25,9 +19,9 @@ python app.py                         # web UI on http://127.0.0.1:7860 (MN_HOST
 
 Add `--cpu` to run without a GPU.
 
-Two scripts also need [mn-stt](https://github.com/almas/mn-stt): `tts/eval_roundtrip.py` and
-`recorder/sync_volunteers.py`. Check it out next to this repo (`../mn-stt`) or set `MN_STT_DIR`
-to its folder.
+Two scripts also need [mn-stt](https://github.com/almas/mn-stt), the Mongolian speech recognition:
+`tts/eval_roundtrip.py` and `recorder/sync_volunteers.py`. Check it out next to this repo (`../mn-stt`)
+or set `MN_STT_DIR` to its folder.
 
 ## How it works
 
@@ -41,7 +35,7 @@ into sentences. English words are read through CMUdict mapped to Cyrillic
 0.4/0.5, 15.3% → 11.6%). The VITS weights are fine-tuned on Common Voice 24 (CC0,
 23 speakers, ~25 h): round-trip CER over 4 voices × 60 sentences is 16.1%
 (round 1, 3 voices: 20.7%; base model: ~41%). The weights are a
-[GitHub release](https://github.com/almas/mn-voice-ocr/releases/tag/tts-vits-round2)
+[release of this repo](https://github.com/almas/mn-tts/releases/tag/tts-vits-round2)
 (Apache-2.0, as a derivative of the base model), downloaded by `scripts/setup.sh`
 to `models/vits_round2_best.pth`; `MN_TTS_VITS_CKPT` selects another checkpoint.
 
@@ -87,7 +81,6 @@ trained on voices that are free for any use.
   in the browser. Keyboard: Space records, arrow keys move.
 - `recording/script.tsv`: 4,834 sentences from Common Voice (CC0), ordered so
   the first ~600 cover all common sound units, plus 40 loanword/number sentences.
-- The STT endpoint for the upload check is `server/stt_service.py` in [mn-stt](https://github.com/almas/mn-stt).
 - `recorder/sync_volunteers.py`: rsyncs recordings home (contact details stay on
   the server), keeps consenting speakers, drops clips whose STT reading differs
   (CER > 15%), and writes a `tts/finetune_vits.py` training set.
