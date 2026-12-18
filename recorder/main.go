@@ -959,6 +959,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	forced := r.FormValue("force") == "1"
+	if c := r.FormValue("capture"); c != "" { // which microphone channel the page kept (see pickChannel)
+		log.Printf("upload %s capture: %.200q", idField, c)
+	}
 	saved := false
 	if okFlag || forced {
 		if err := writeWAV(filepath.Join(s.cfg.DataDir, "speakers", sid, "wavs", idField+".wav"), trimmed, info.rate); err == nil {

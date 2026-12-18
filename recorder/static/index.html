@@ -258,7 +258,9 @@ function showWelcomeBack() {  // returning volunteer: big, well-separated "conti
 }
 
 // ---------- audio capture (lossless PCM -> WAV) ----------
-const WORKLET = `class C extends AudioWorkletProcessor{process(i){if(i[0]&&i[0][0])this.port.postMessage(i[0][0].slice(0));return true}}registerProcessor('cap',C)`;
+// Every channel is kept: phones often give a stereo track from two microphones, and channel 0 can be the
+// noise-reference mic away from the mouth (muffled, noisy). pickChannel() keeps the clearest one.
+const WORKLET = `class C extends AudioWorkletProcessor{process(i){const c=i[0];if(c&&c[0])this.port.postMessage(c.map(a=>a.slice(0)));return true}}registerProcessor('cap',C)`;
 async function ensureAudio() {
   if (S.ctx) { if (S.ctx.state === "suspended") await S.ctx.resume(); return; }
   S.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
@@ -270,7 +272,8 @@ async function ensureAudio() {
     await S.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" })));
     S.node = new AudioWorkletNode(S.ctx, "cap"); S.node.port.onmessage = e => onData(e.data);
   } else {
-    S.node = S.ctx.createScriptProcessor(4096, 1, 1); S.node.onaudioprocess = e => onData(e.inputBuffer.getChannelData(0).slice(0));
+    S.node = S.ctx.createScriptProcessor(4096, 2, 1);
+    S.node.onaudioprocess = e => { const b = e.inputBuffer; onData(Array.from({ length: b.numberOfChannels }, (_, k) => b.getChannelData(k).slice(0))); };
   }
   const mute = S.ctx.createGain(); mute.gain.value = 0;
   S.src.connect(S.node); S.node.connect(mute); mute.connect(S.ctx.destination);
@@ -287,6 +290,22 @@ function meterLoop() {
   };
   tick();
 }
+// chunks are [ch0, ch1, ...] per block: the channel with the best speech-to-background ratio, as plain blocks
+function pickChannel(chunks) {
+  const n = Math.min(...chunks.map(c => c.length));
+  if (!chunks.length || n <= 1) { S.capture = "ch 1/1"; return chunks.map(c => c[0]); }
+  const stats = [];
+  for (let k = 0; k < n; k++) {
+    const lv = []; let e = 0, m = 0;
+    for (const c of chunks) { for (const v of c[k]) e += v * v; m += c[k].length; if (m >= 1024) { lv.push(10 * Math.log10(e / m + 1e-12)); e = m = 0; } }
+    lv.sort((a, b) => a - b);
+    const p = q => lv.length ? lv[Math.min(lv.length - 1, Math.floor(q * lv.length))] : -120;
+    stats.push({ k, snr: p(0.9) - p(0.1), level: p(0.9) });
+  }
+  const best = stats.reduce((a, b) => (b.snr > a.snr + 1 || (Math.abs(b.snr - a.snr) <= 1 && b.level > a.level) ? b : a));
+  S.capture = `ch ${best.k + 1}/${n} ` + stats.map(x => `[${x.snr.toFixed(0)}dB snr, ${x.level.toFixed(0)}dB]`).join(" ");
+  return chunks.map(c => c[best.k]);
+}
 function wavBlob(chunks, rate) {
   const n = chunks.reduce((a, c) => a + c.length, 0), b = new DataView(new ArrayBuffer(44 + n * 2));
   const w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
@@ -298,7 +317,7 @@ function wavBlob(chunks, rate) {
 }
 async function captureFor(ms) {
   S.chunks = []; S.rec = true; await new Promise(r => setTimeout(r, ms)); S.rec = false;
-  return wavBlob(S.chunks, S.ctx.sampleRate);
+  return wavBlob(pickChannel(S.chunks), S.ctx.sampleRate);
 }
 
 // ---------- mic check ----------
@@ -349,7 +368,7 @@ async function toggleRec() {
   } else {
     await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
     S.rec = false; b.classList.remove("on"); b.textContent = "● Бичих";
-    S.lastBlob = wavBlob(S.chunks, S.ctx.sampleRate); S.lastBlobIdx = S.idx; S.lastText = currentText();
+    S.lastBlob = wavBlob(pickChannel(S.chunks), S.ctx.sampleRate); S.lastBlobIdx = S.idx; S.lastText = currentText();
     await upload(false);
   }
 }
@@ -358,6 +377,8 @@ async function upload(force) {
   const fd = new FormData();
   fd.append("token", S.token); fd.append("sentence_id", S.cur.id); fd.append("text", S.lastText);
   fd.append("force", force ? "1" : "0"); fd.append("file", S.lastBlob, S.cur.id + ".wav");
+  const st = S.stream?.getAudioTracks()[0]?.getSettings?.() || {}; // for diagnosing devices (no ids)
+  fd.append("capture", `${S.capture || ""} track ${st.channelCount ?? "?"}ch ${st.sampleRate ?? "?"}Hz ns=${st.noiseSuppression} ec=${st.echoCancellation} agc=${st.autoGainControl}`);
   try {
     const r = await api("api/upload", { method: "POST", body: fd });
     $("r-after").classList.remove("hide");
