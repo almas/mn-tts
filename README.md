@@ -120,7 +120,7 @@ check (5 seconds of silence), then the capture mode step, which has the voluntee
 capture mode (`raw`, `call`, `ns`, `all`), play them back, and tick the one that sounds clean; recording starts from
 there. Each take shows its background level, speech level, the gap between them and any steady tone. The choice is
 kept in the browser (`localStorage` `mnvoice_mic`), a link with `?mic=raw|call|ns|all` sets it too, and returning
-volunteers without a choice go through the step first. `MIC_DEFAULT` (`call`) is used only before a choice is made.
+volunteers go through the capture mode step again each time they continue. `MIC_DEFAULT` (`call`) is used only before a choice is made.
 The upload log line starts with `mode=...`. `static/mictest.html` is the same comparison as a standalone page that
 also includes `MediaRecorder` with browser defaults.
 

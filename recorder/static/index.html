@@ -271,7 +271,7 @@ async function loginSecret() {
 function showWelcomeBack() {  // returning volunteer: big, well-separated "continue" target
   const h = $("resume-hint"); h.className = "welcome-back"; h.textContent = "";
   const b = document.createElement("span"); b.className = "wb-name"; b.textContent = `Тавтай морил, ${S.me.profile.name}!`;
-  const btn = document.createElement("button"); btn.className = "pri"; btn.textContent = "Үргэлжлүүлэх ▶"; btn.onclick = () => go(hasMicChoice() ? "record" : "mic");
+  const btn = document.createElement("button"); btn.className = "pri"; btn.textContent = "Үргэлжлүүлэх ▶"; btn.onclick = () => go("mic");  // returning volunteers pick the capture mode again each visit
   h.append(b, `Та ${S.me.done} өгүүлбэр бичсэн байна.`, btn);
   $("s-welcome").classList.add("returning");
 }
