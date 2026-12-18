@@ -46,6 +46,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .mine button{min-height:44px;padding:8px 12px;flex:none}.play{min-width:52px}
 .play.on{background:var(--pri);color:#fff}
 .auto{font-weight:400;font-size:15px;margin:12px 0 0}
+.mt{border-top:1px solid #9aa6b233;padding:12px 0}.mt b{display:block;margin-bottom:4px}.mt .chk{margin-top:8px}.mt-stats{font-size:14px;margin-top:6px}
 .steps{display:flex;gap:6px;margin-bottom:6px}.steps i{flex:1;height:4px;border-radius:4px;background:#9aa6b244}.steps i.on{background:var(--pri)}
 </style>
 </head>
@@ -100,13 +101,16 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <p class="status bad" id="p-err"></p>
   </section>
 
-  <!-- 4. mic check -->
+  <!-- 4. mic check: the same sentence in each capture mode, then the volunteer picks one -->
   <section id="s-mic" class="card hide">
     <h2>Микрофон шалгах</h2>
-    <p>«Шалгах» дарж <b>5 секунд чимээгүй</b> байгаарай. Өрөөний дуу чимээг хэмжинэ.</p>
+    <p>Утас бүрийн микрофон өөр өөрөөр ажилладаг. Доорх өгүүлбэрийг <b>горим бүрээр нэг удаа</b> уншиж бичээд, ▶ дарж сонсоорой.
+      Хамгийн тод, цэвэр сонсогдсон горимоо сонгоход бичлэг рүү шилжинэ.</p>
+    <div class="sentence" id="mt-text" lang="mn">Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.</div>
     <div class="meter"><i id="mic-level"></i></div>
+    <div id="mt-modes"></div>
     <p class="status" id="mic-status"></p>
-    <div class="row"><button class="pri" id="mic-btn" onclick="micCheck()">Шалгах</button><button id="mic-skip" class="hide" onclick="go('record')">Үргэлжлүүлэх</button></div>
+    <p class="mut" id="mt-current"></p>
     <div id="resume-box" class="save hide"></div>
   </section>
 
@@ -131,7 +135,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
       <button class="small" onclick="skip()">Алгасах ▶</button>
     </div>
     <p class="mut" style="margin-top:14px">Компьютер дээр: <b>Space</b> — бичих/зогсоох, <b>→</b> — дараах.</p>
-    <div class="row"><button class="small" onclick="showMine()">🎧 Миний бичлэгүүдийг сонсох</button><button class="small" onclick="finish()">Өнөөдөртөө дуусгах</button></div>
+    <div class="row"><button class="small" onclick="showMine()">🎧 Миний бичлэгүүдийг сонсох</button><button class="small" onclick="go('mic')">🎙 Микрофон дахин шалгах</button><button class="small" onclick="finish()">Өнөөдөртөө дуусгах</button></div>
   </section>
 
   <!-- my recordings: listen and check -->
@@ -169,6 +173,7 @@ function go(name, at) {
   [...$("steps").children].forEach((e, i) => e.classList.toggle("on", i <= k));
   $("steps").classList.toggle("hide", name === "welcome" || name === "done" || name === "mine");
   if (name === "record") startRecordScreen(at);
+  if (name === "mic") renderMicTest();
   window.scrollTo(0, 0);
 }
 async function api(path, opt = {}) {
@@ -252,7 +257,7 @@ async function loginSecret() {
 function showWelcomeBack() {  // returning volunteer: big, well-separated "continue" target
   const h = $("resume-hint"); h.className = "welcome-back"; h.textContent = "";
   const b = document.createElement("span"); b.className = "wb-name"; b.textContent = `Тавтай морил, ${S.me.profile.name}!`;
-  const btn = document.createElement("button"); btn.className = "pri"; btn.textContent = "Үргэлжлүүлэх ▶"; btn.onclick = () => go("record");
+  const btn = document.createElement("button"); btn.className = "pri"; btn.textContent = "Үргэлжлүүлэх ▶"; btn.onclick = () => go(hasMicChoice() ? "record" : "mic");
   h.append(b, `Та ${S.me.done} өгүүлбэр бичсэн байна.`, btn);
   $("s-welcome").classList.add("returning");
 }
@@ -264,28 +269,28 @@ const WORKLET = `class C extends AudioWorkletProcessor{process(i){const c=i[0];i
 // Capture modes. On Android, Chrome picks the microphone path from echoCancellation: off asks the phone for its
 // "voice recognition" input, which on some phones is an unprocessed or far-from-the-mouth mic (noisy, thin speech);
 // on gives the call path (the mouth mic with the phone's own noise reduction). noiseSuppression and autoGainControl
-// are the browser's software processing. static/mictest.html records the same sentence in each mode side by side and
-// stores the chosen one; ?mic=<mode> in the link sets it too.
+// are the browser's software processing. Phones differ, so the mic check step records the same sentence in each mode
+// and the volunteer picks the one that sounds clean; the choice is kept in localStorage. ?mic=<mode> sets it too.
 const MIC_MODES = {
   raw:  { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   call: { echoCancellation: true,  noiseSuppression: false, autoGainControl: false },
   ns:   { echoCancellation: false, noiseSuppression: true,  autoGainControl: false },
   all:  { echoCancellation: true,  noiseSuppression: true,  autoGainControl: true },
 };
-const MIC_DEFAULT = "raw";  // change once mictest.html shows which mode is clean on the affected phones
+const MIC_NAMES = { raw: "Горим 1 — боловсруулалтгүй түүхий дуу", call: "Горим 2 — утасны ярианы микрофон",
+  ns: "Горим 3 — чимээ дарах", all: "Горим 4 — бүх боловсруулалт" };
+const MIC_DEFAULT = "call";  // only used before a volunteer has picked a mode; raw was noisy on some Android phones
 function micMode() {
   const q = new URLSearchParams(location.search).get("mic");
   if (MIC_MODES[q]) localStorage.setItem("mnvoice_mic", q);
   const m = localStorage.getItem("mnvoice_mic");
   return MIC_MODES[m] ? m : MIC_DEFAULT;
 }
-async function ensureAudio() {
+const hasMicChoice = () => { micMode(); return !!MIC_MODES[localStorage.getItem("mnvoice_mic")]; };
+async function initAudio() {
   if (S.ctx) { if (S.ctx.state === "suspended") await S.ctx.resume(); return; }
-  S.micMode = micMode();
-  S.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, ...MIC_MODES[S.micMode] } });
   S.ctx = new (window.AudioContext || window.webkitAudioContext)();
-  S.src = S.ctx.createMediaStreamSource(S.stream);
-  S.analyser = S.ctx.createAnalyser(); S.analyser.fftSize = 1024; S.src.connect(S.analyser);
+  S.analyser = S.ctx.createAnalyser(); S.analyser.fftSize = 1024;
   const onData = d => { if (S.rec) S.chunks.push(d); };
   if (S.ctx.audioWorklet) {
     await S.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" })));
@@ -295,9 +300,21 @@ async function ensureAudio() {
     S.node.onaudioprocess = e => { const b = e.inputBuffer; onData(Array.from({ length: b.numberOfChannels }, (_, k) => b.getChannelData(k).slice(0))); };
   }
   const mute = S.ctx.createGain(); mute.gain.value = 0;
-  S.src.connect(S.node); S.node.connect(mute); mute.connect(S.ctx.destination);
+  S.node.connect(mute); mute.connect(S.ctx.destination);
   meterLoop();
 }
+// (re)open the microphone in the given mode and feed it to the meter and the capture node
+async function openStream(mode) {
+  await initAudio();
+  if (S.micMode === mode && S.stream?.getAudioTracks().some(t => t.readyState === "live")) return;
+  if (S.src) { S.src.disconnect(); S.src = null; }
+  if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
+  S.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, ...MIC_MODES[mode] } });
+  S.micMode = mode;
+  S.src = S.ctx.createMediaStreamSource(S.stream);
+  S.src.connect(S.analyser); S.src.connect(S.node);
+}
+async function ensureAudio() { await openStream(micMode()); }
 function meterLoop() {
   const buf = new Float32Array(S.analyser.fftSize);
   const tick = () => {
@@ -334,25 +351,77 @@ function wavBlob(chunks, rate) {
   let o = 44; for (const c of chunks) for (const v of c) { b.setInt16(o, Math.max(-1, Math.min(1, v)) * 0x7fff, true); o += 2; }
   return new Blob([b], { type: "audio/wav" });
 }
-async function captureFor(ms) {
-  S.chunks = []; S.rec = true; await new Promise(r => setTimeout(r, ms)); S.rec = false;
-  return wavBlob(pickChannel(S.chunks), S.ctx.sampleRate);
+// ---------- mic check: record the same sentence in each mode, listen, pick one ----------
+// Background level (quiet frames), speech level (loud frames), and any steady tone in the background.
+function analyse(s, rate) {
+  const f = Math.max(1, Math.round(rate * 0.02)), lv = [];
+  let clip = 0;
+  for (let i = 0; i < s.length; i += f) {
+    let e = 0; const end = Math.min(s.length, i + f);
+    for (let k = i; k < end; k++) { e += s[k] * s[k]; if (Math.abs(s[k]) > 0.99) clip++; }
+    lv.push({ i, db: 10 * Math.log10(e / (end - i) + 1e-12) });
+  }
+  if (!lv.length) return { cls: "bad", text: "Бичлэг хоосон байна." };
+  const sorted = lv.map(x => x.db).sort((a, b) => a - b), p = q => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+  const noise = p(0.1), speech = p(0.95), gap = speech - noise;
+  let tone = 0;  // Goertzel over the quietest frames, 300 Hz - 4 kHz
+  const quiet = lv.filter(x => x.db <= p(0.2)).slice(0, 40);
+  if (quiet.length) {
+    const pw = hz => { let t = 0; const w = 2 * Math.cos(2 * Math.PI * hz / rate);
+      for (const q of quiet) { let a = 0, b = 0; for (let k = q.i; k < Math.min(s.length, q.i + f); k++) { const c = s[k] + w * a - b; b = a; a = c; } t += a * a + b * b - w * a * b; }
+      return t; };
+    const bins = []; for (let hz = 300; hz <= 4000; hz += 50) bins.push({ hz, v: pw(hz) });
+    const med = bins.map(x => x.v).sort((a, b) => a - b)[bins.length >> 1] + 1e-20, top = bins.reduce((a, b) => b.v > a.v ? b : a);
+    if (10 * Math.log10(top.v / med) > 12) tone = top.hz;
+  }
+  const cls = gap >= 35 && !tone && !clip ? "ok" : gap >= 25 ? "warn" : "bad";
+  const word = { ok: "Сайн", warn: "Дунд зэрэг", bad: "Муу" }[cls];
+  return { cls, text: `${word}: арын чимээ ${noise.toFixed(0)} dB · яриа ${speech.toFixed(0)} dB · зөрүү ${gap.toFixed(0)} dB` +
+    (tone ? ` · арын дэвсгэрт тогтмол дуу (${tone} Гц)` : "") + (clip ? " · хэт чанга, дуу тасарсан" : "") };
 }
-
-// ---------- mic check ----------
-async function micCheck() {
-  try { await ensureAudio(); } catch (e) { return $("mic-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; }
-  $("mic-btn").disabled = true; $("mic-status").textContent = "Чимээгүй байгаарай… 5";
-  let s = 5; const t = setInterval(() => { s--; if (s > 0) $("mic-status").textContent = "Чимээгүй байгаарай… " + s; }, 1000);
-  const blob = await captureFor(5000); clearInterval(t);
-  const fd = new FormData(); fd.append("file", blob, "mic.wav");
-  try {
-    const r = await api("api/miccheck", { method: "POST", body: fd });
-    const msg = { quiet_room: ["ok", "Маш сайн — нам гүм орчин ✓"], ok: ["ok", "Болно ✓"], noisy: ["warn", "Орчинд дуу чимээ их байна. Боломжтой бол илүү нам гүм газар очоорой."] }[r.verdict] || ["warn", r.verdict];
-    $("mic-status").innerHTML = `<span class="${msg[0]}">${msg[1]}</span> <span class="mut">(${r.noise_db.toFixed(0)} dB)</span>`;
-  } catch (e) { $("mic-status").textContent = "Алдаа: " + e.message; }
-  $("mic-btn").disabled = false; $("mic-btn").textContent = "Дахин шалгах"; $("mic-skip").classList.remove("hide");
-  $("mic-skip").classList.add("pri");
+let mtBusy = null;
+const MT_REC = "● Бичих", MT_STOP = "■ Зогсоох", MT_AGAIN = "● Дахин бичих";
+function renderMicTest() {
+  $("mt-current").textContent = hasMicChoice() ? "Одоо сонгосон: " + MIC_NAMES[micMode()] : "";
+  const box = $("mt-modes"); if (box.childElementCount) return;
+  for (const id of Object.keys(MIC_MODES)) {
+    const row = document.createElement("div"); row.className = "mt";
+    row.innerHTML = `<b></b><div class="row"><button class="small mt-rec"></button><button class="small play" disabled aria-label="Сонсох">▶</button></div>
+      <div class="mut mt-stats"></div><label class="chk"><input type="checkbox" disabled> Энэ горимыг сонгох</label>`;
+    row.querySelector("b").textContent = MIC_NAMES[id];
+    const recB = row.querySelector(".mt-rec"), playB = row.querySelector(".play"), out = row.querySelector(".mt-stats"), chk = row.querySelector("input");
+    recB.textContent = MT_REC; chk.dataset.mode = id;
+    recB.onclick = async () => {
+      if (mtBusy && mtBusy !== id) return;
+      if (!mtBusy) {
+        stopPlay();
+        try { await openStream(id); } catch (e) { $("mic-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; return; }
+        S.chunks = []; S.rec = true; mtBusy = id; recB.textContent = MT_STOP;
+        document.querySelectorAll(".mt-rec").forEach(b => b.disabled = b !== recB);
+        $("mic-status").className = "status"; $("mic-status").textContent = "Бичиж байна… Өгүүлбэрээ уншаад «Зогсоох» дарна уу.";
+      } else {
+        recB.disabled = true;
+        await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
+        S.rec = false; mtBusy = null;
+        const blocks = pickChannel(S.chunks), rate = S.ctx.sampleRate;
+        const all = new Float32Array(blocks.reduce((n, b) => n + b.length, 0)); let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
+        row.blob = wavBlob(blocks, rate);
+        const a = analyse(all, rate); out.className = "mt-stats " + a.cls; out.textContent = a.text;
+        document.querySelectorAll(".mt-rec").forEach(b => b.disabled = false);
+        recB.textContent = MT_AGAIN; playB.disabled = false; chk.disabled = false;
+        $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимоо сонгоорой.";
+      }
+    };
+    playB.onclick = () => row.blob && play(row.blob, playB);
+    chk.onchange = () => {
+      if (!chk.checked) return;
+      document.querySelectorAll("#mt-modes input").forEach(c => { if (c !== chk) c.checked = false; });
+      localStorage.setItem("mnvoice_mic", id);
+      $("mic-status").className = "status ok"; $("mic-status").textContent = `«${MIC_NAMES[id]}» сонгогдлоо ✓ Бичлэг рүү шилжиж байна…`;
+      setTimeout(() => go("record"), 900);
+    };
+    box.append(row);
+  }
 }
 
 // ---------- recording loop ----------

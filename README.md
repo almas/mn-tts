@@ -96,7 +96,7 @@ Storage, per speaker in `REC_DATA/speakers/<id>/`: `wavs/<sentence>.wav`,
 `contact.json` (optional, never synced), `checks.jsonl`, `skips.jsonl`.
 `recorder/mnvoice-recorder.service` is a sandboxed systemd unit for it.
 
-### Open issue: noisy recordings on some phones
+### Noisy recordings on some phones (handled by the mic check step)
 
 Recordings made on an Android phone (Chrome) play back with noise and sound odd, while other recording apps on
 the same phone record cleanly. What is known so far:
@@ -109,18 +109,19 @@ the same phone record cleanly. What is known so far:
   shows this per recording. Keeping the clearest of several channels (`pickChannel`) did not help.
 - An earlier affected recording had weak 1–3 kHz speech, a strong tone near 1.6 kHz and a high noise floor.
 
-Most likely cause (not yet confirmed on the phone): with `echoCancellation` off, Chrome on Android asks the phone
-for its "voice recognition" microphone input. On some phones that input is an unprocessed or far-from-the-mouth
-microphone, which fits weak 1–3 kHz speech, a steady tone and a high noise floor. With `echoCancellation` on, Chrome
-uses the call path instead (the mouth microphone with the phone's own noise reduction), which is what most recording
-apps sound like. `noiseSuppression` and `autoGainControl` are only the browser's software processing on top.
+Cause: with `echoCancellation` off, Chrome on Android asks the phone for its "voice recognition" microphone input.
+On some phones that input is an unprocessed or far-from-the-mouth microphone, which fits weak 1–3 kHz speech, a
+steady tone and a high noise floor. With `echoCancellation` on, Chrome uses the call path instead (the mouth
+microphone with the phone's own noise reduction). `noiseSuppression` and `autoGainControl` are only the browser's
+software processing on top. On the affected phone the raw mode was noisy and the other modes recorded cleanly.
 
-To compare on an affected phone, open `static/mictest.html` (for example `/voice/static/mictest.html`), read the same
-sentence in each mode (raw, call mic, browser noise suppression, all processing on, and `MediaRecorder` with browser
-defaults), and play them back. Each recording shows its background level, speech level, the gap between them and any
-steady tone in the background; recordings stay on the phone. "Use in recorder" stores that mode for the recorder on
-the phone, and a link with `?mic=raw|call|ns|all` sets it too. The upload log line now starts with `mode=...`. Once one
-mode is clearly cleaner, set `MIC_DEFAULT` in `static/index.html` to it.
+Fix: the recorder's mic check step (after the profile, before recording) has the volunteer read one sentence in each
+capture mode (`raw`, `call`, `ns`, `all`), play them back, and tick the one that sounds clean; recording starts from
+there. Each take shows its background level, speech level, the gap between them and any steady tone. The choice is
+kept in the browser (`localStorage` `mnvoice_mic`), a link with `?mic=raw|call|ns|all` sets it too, and returning
+volunteers without a choice go through the step first. `MIC_DEFAULT` (`call`) is used only before a choice is made.
+The upload log line starts with `mode=...`. `static/mictest.html` is the same comparison as a standalone page that
+also includes `MediaRecorder` with browser defaults.
 
 ## Licenses — read before using commercially
 
