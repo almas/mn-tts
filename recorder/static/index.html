@@ -114,6 +114,9 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <div class="meter"><i id="room-level"></i></div>
     <p class="status" id="room-status"></p>
     <div class="row"><button class="pri" id="room-btn" onclick="roomCheck()">Шалгах</button><button id="room-next" class="hide" onclick="go('mic')">Үргэлжлүүлэх ▶</button></div>
+    <p class="mut" style="margin-top:16px">Таны цаг гаргаж хийсэн бичлэг бидэнд маш үнэтэй. Арын чимээ (зурагт, хөгжим, хүмүүсийн яриа,
+      машины дуу, сэнс гэх мэт) орсон бичлэгийг яриа үүсгэгч сургахад ашиглах боломжгүй болж, таны хөдөлмөр дэмий үрэгдэнэ.
+      Тиймээс нам гүм газар сонгож өгөхийг хүсье. Баярлалаа! 🙏</p>
   </section>
 
   <!-- 6. capture mode: the same sentence in each mode, then the volunteer picks one -->
@@ -149,7 +152,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
       <button class="small" onclick="skip()">Алгасах ▶</button>
     </div>
     <p class="mut" style="margin-top:14px">Компьютер дээр: <b>Space</b> — бичих/зогсоох, <b>→</b> — дараах.</p>
-    <div class="row"><button class="small" onclick="showMine()">🎧 Миний бичлэгүүдийг сонсох</button><button class="small" onclick="go('mic')">🎙 Микрофон дахин шалгах</button><button class="small" onclick="finish()">Өнөөдөртөө дуусгах</button></div>
+    <div class="row"><button class="small" onclick="showMine()">🎧 Миний бичлэгүүдийг сонсох</button><button class="small" onclick="go('room')">🎙 Микрофон дахин шалгах</button><button class="small" onclick="finish()">Өнөөдөртөө дуусгах</button></div>
   </section>
 
   <!-- my recordings: listen and check -->
@@ -188,6 +191,7 @@ function go(name, at) {
   $("steps").classList.toggle("hide", name === "welcome" || name === "done" || name === "mine");
   if (name === "record") startRecordScreen(at);
   if (name === "mic") renderMicTest();
+  if (name === "room") resetRoom();
   window.scrollTo(0, 0);
 }
 async function api(path, opt = {}) {
@@ -271,7 +275,7 @@ async function loginSecret() {
 function showWelcomeBack() {  // returning volunteer: big, well-separated "continue" target
   const h = $("resume-hint"); h.className = "welcome-back"; h.textContent = "";
   const b = document.createElement("span"); b.className = "wb-name"; b.textContent = `Тавтай морил, ${S.me.profile.name}!`;
-  const btn = document.createElement("button"); btn.className = "pri"; btn.textContent = "Үргэлжлүүлэх ▶"; btn.onclick = () => go("mic");  // returning volunteers pick the capture mode again each visit
+  const btn = document.createElement("button"); btn.className = "pri"; btn.textContent = "Үргэлжлүүлэх ▶"; btn.onclick = () => go("room");  // returning volunteers check the room and pick the capture mode again each visit
   h.append(b, `Та ${S.me.done} өгүүлбэр бичсэн байна.`, btn);
   $("s-welcome").classList.add("returning");
 }
@@ -366,19 +370,30 @@ function wavBlob(chunks, rate) {
   return new Blob([b], { type: "audio/wav" });
 }
 // ---------- room check: 5 seconds of silence, measured by the server ----------
+// the room must pass every time before recording: a noisy room makes the recordings useless
+function resetRoom() {
+  $("room-status").textContent = ""; $("room-next").classList.add("hide");
+  $("room-btn").textContent = "Шалгах"; $("room-btn").classList.add("pri");
+}
 async function roomCheck() {
+  $("room-next").classList.add("hide");
   try { await ensureAudio(); } catch (e) { return $("room-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; }
   $("room-btn").disabled = true; $("room-status").textContent = "Чимээгүй байгаарай… 5";
   let n = 5; const t = setInterval(() => { n--; if (n > 0) $("room-status").textContent = "Чимээгүй байгаарай… " + n; }, 1000);
   S.chunks = []; S.rec = true; await new Promise(r => setTimeout(r, 5000)); S.rec = false; clearInterval(t);
   const fd = new FormData(); fd.append("file", wavBlob(pickChannel(S.chunks), S.ctx.sampleRate), "mic.wav");
+  let pass = false;
   try {
     const r = await api("api/miccheck", { method: "POST", body: fd });
-    const msg = { quiet_room: ["ok", "Маш сайн — нам гүм орчин ✓"], ok: ["ok", "Болно ✓"], noisy: ["warn", "Орчинд дуу чимээ их байна. Боломжтой бол илүү нам гүм газар очоорой."] }[r.verdict] || ["warn", r.verdict];
-    $("room-status").innerHTML = `<span class="${msg[0]}">${msg[1]}</span> <span class="mut">(${r.noise_db.toFixed(0)} dB)</span>`;
+    pass = r.pass ?? r.verdict !== "noisy";  // older servers send no "pass"
+    const msg = { quiet_room: ["ok", "Маш сайн — нам гүм орчин ✓"], ok: ["ok", "Болно ✓"],
+      noisy: ["bad", "Орчинд дуу чимээ их байна. Илүү нам гүм газар очоод «Дахин шалгах» дарна уу."] }[r.verdict] || ["bad", r.verdict];
+    const lim = r.limit_db != null ? `, ${r.limit_db.toFixed(0)} dB-ээс бага байх ёстой` : "";
+    $("room-status").innerHTML = `<span class="${msg[0]}">${msg[1]}</span> <span class="mut">(${r.noise_db.toFixed(0)} dB${lim})</span>`;
   } catch (e) { $("room-status").textContent = "Алдаа: " + e.message; }
-  $("room-btn").disabled = false; $("room-btn").textContent = "Дахин шалгах"; $("room-btn").classList.remove("pri");
-  $("room-next").classList.remove("hide"); $("room-next").classList.add("pri");
+  $("room-btn").disabled = false; $("room-btn").textContent = "Дахин шалгах";
+  $("room-btn").classList.toggle("pri", !pass);
+  $("room-next").classList.toggle("hide", !pass); $("room-next").classList.toggle("pri", pass);
 }
 
 // ---------- capture mode: record the same sentence in each mode, listen, pick one ----------
@@ -509,8 +524,14 @@ async function upload(force) {
       if ($("r-auto").checked) setTimeout(() => { if (!S.rec && !playing) move(1); }, warn.length ? 1800 : 700);
       else $("r-next").classList.remove("hide"); // stay: listen first, then go on
     } else {
-      $("r-status").className = "status bad"; $("r-status").textContent = warn.join(" · ") + " — дахин бичнэ үү.";
-      $("r-force").classList.remove("hide");
+      $("r-status").className = "status bad";
+      if (r.issues.includes("noisy")) {  // noisy takes are never saved, so no "save anyway"
+        $("r-status").textContent = "Чимээ ихтэй бичлэгийг хадгалах боломжгүй. Нам гүм газар очоод дахин бичнэ үү.";
+        $("r-force").classList.add("hide");
+      } else {
+        $("r-status").textContent = warn.join(" · ") + " — дахин бичнэ үү.";
+        $("r-force").classList.remove("hide");
+      }
     }
   } catch (e) { $("r-status").className = "status bad"; $("r-status").textContent = "Илгээж чадсангүй: " + e.message; }
   $("r-btn").disabled = false;

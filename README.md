@@ -121,7 +121,13 @@ capture mode (`raw`, `call`, `ns`, `all`), play them back, and tick the one that
 there. Each take shows its background level, speech level, the gap between them and any steady tone. The choice is
 kept in the browser (`localStorage` `mnvoice_mic`), a link with `?mic=raw|call|ns|all` sets it too, and returning
 volunteers go through the capture mode step again each time they continue. `MIC_DEFAULT` (`call`) is used only before a choice is made.
-The upload log line starts with `mode=...`. `static/mictest.html` is the same comparison as a standalone page that
+The upload log line starts with `mode=...`.
+
+Noise is checked strictly because a noisy take is useless for TTS. The room check runs before every session (also for
+returning volunteers) and only lets the volunteer continue when the median 50 ms level of 5 s of silence is below
+`REC_ROOM_MAX_DB` (default -55 dBFS). An upload whose quietest 10% of 50 ms frames is above `REC_MAX_NOISE_DB`
+(default -50 dBFS) is not saved, and "save anyway" is not offered for it. Both are environment settings of the
+recorder service. `static/mictest.html` is the same comparison as a standalone page that
 also includes `MediaRecorder` with browser defaults.
 
 ## Licenses — read before using commercially
