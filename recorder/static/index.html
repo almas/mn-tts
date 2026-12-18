@@ -63,7 +63,7 @@ body.float-on main{padding-top:92px}
 
   <!-- 1. welcome -->
   <section id="s-welcome" class="card">
-    <h1>Монгол хэлний нээлттэй дуу хоолой 🎙️</h1>
+    <h1>Дуу хоолойгоо хандивлах 🎙️</h1>
     <p>Та дэлгэцэн дээр гарах өгүүлбэрүүдийг уншиж бичүүлснээр <b>хэн ч чөлөөтэй ашиглах монгол яриа үүсгэгч (TTS)</b> бүтээхэд тусална.</p>
     <p class="mut">Нэг өгүүлбэр ≈ 5–10 секунд. 10 минут уншихад ойролцоогоор 80 өгүүлбэр болно. Хүссэн үедээ зогсоож, дараа нь үргэлжлүүлж болно.</p>
     <p><b>Бэлтгэл:</b> нам гүм өрөө, утсаа амнаасаа 20–30 см зайтай барих, <span class="red">ердийн хурдаар</span> тод уншина.</p>
@@ -95,7 +95,7 @@ body.float-on main{padding-top:92px}
   <!-- 3. profile -->
   <section id="s-profile" class="card hide">
     <h2>Таны тухай</h2>
-    <label for="p-name">Нэр эсвэл хоч</label><input id="p-name" autocomplete="nickname" maxlength="60">
+    <label for="p-name">Нэр эсвэл хоч (заавал биш)</label><input id="p-name" autocomplete="nickname" maxlength="60" placeholder="хоосон үед автоматаар «Guest…» болно">
     <div class="row">
       <div><label for="p-gender">Хүйс</label><select id="p-gender"><option value="">—</option><option value="female">Эмэгтэй</option><option value="male">Эрэгтэй</option><option value="other">Бусад / хэлэхгүй</option></select></div>
       <div><label for="p-age">Нас</label><select id="p-age"><option value="">—</option><option>18-24</option><option>25-34</option><option>35-44</option><option>45-54</option><option>55-64</option><option>65+</option><option value="under18">18 хүрээгүй</option></select></div>
@@ -247,8 +247,9 @@ const j = body => ({ method: "POST", headers: { "Content-Type": "application/jso
 ["c1", "c2"].forEach(id => $(id).addEventListener("change", () => $("consent-next").disabled = !($("c1").checked && $("c2").checked)));
 async function createSpeaker() {
   if (S.token) return go("save");  // profile opened with "Буцах" shows what was filled in; a second speaker is never made
-  const name = $("p-name").value.trim(), age = $("p-age").value;
-  if (!name) return $("p-err").textContent = "Нэр эсвэл хочоо оруулна уу.";
+  const age = $("p-age").value;
+  let name = $("p-name").value.trim();
+  if (!name) name = $("p-name").value = "Guest" + (100 + Math.floor(Math.random() * 900));  // the server keeps a name per speaker; an empty one gets a guest handle the volunteer can see and reuse for "Нэр, нууц үгээрээ"
   if (!$("p-gender").value || !age) return $("p-err").textContent = "Хүйс, насаа сонгоно уу.";
   try {
     const r = await api("api/speaker", j({ name, gender: $("p-gender").value, age_range: age, dialect: $("p-dialect").value,
@@ -384,7 +385,24 @@ async function openStream(mode) {
   S.src = S.ctx.createMediaStreamSource(S.stream);
   S.src.connect(S.gain);
   S.gain.connect(S.analyser); S.gain.connect(S.node);  // the gain drives the meter too: the level screen sees what is recorded
+  detectMicDevice();
 }
+// Best-effort recording-device guess for the profile select: the user agent says phone or laptop;
+// once the mic is open the track label can reveal a headset or an external mic. A manual choice wins.
+let deviceTouched = false, deviceLocked = false;
+$("p-device").addEventListener("change", () => deviceTouched = true);
+function guessDevice() {
+  if (deviceTouched || deviceLocked) return;
+  $("p-device").value = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ? "phone" : "laptop";
+}
+function detectMicDevice() {
+  if (deviceTouched || deviceLocked) return;
+  const label = (S.stream?.getAudioTracks()[0]?.getSettings?.().label || "").toLowerCase();
+  if (!label) return;
+  if (/headset|headphone|earphone|earbud|bluetooth|чихэвч/.test(label)) { $("p-device").value = "headset"; deviceLocked = true; }
+  else if (/usb|interface|audio (in|input)|line.?in/.test(label) && !/built-?in|internal/.test(label)) { $("p-device").value = "usb"; deviceLocked = true; }
+}
+guessDevice();
 async function ensureAudio() { await openStream(micMode()); }
 // auto-stop a take when it goes quiet: the -42 dBFS gate stays above any room that passes the room check
 // (≤ -50 dBFS, measured with gain 1) and below normal reading peaks; 1.5 s of silence is longer than the
