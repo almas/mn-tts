@@ -11,7 +11,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-main{max-width:640px;margin:0 auto;padding:28px 16px 70px}
+main{max-width:640px;margin:0 auto;padding:16px}
 .card{background:var(--card);border-radius:var(--r);padding:20px;margin:12px 0;box-shadow:0 1px 3px #0002}
 h1{font-size:24px;margin:4px 0 12px}h2{font-size:20px;margin:0 0 10px}
 p{margin:8px 0}.mut{color:var(--mut);font-size:15px}
@@ -116,6 +116,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
   <section id="s-room" class="card hide">
     <h2>Микрофон шалгах</h2>
     <p>«Шалгах» дарж <b>5 секунд чимээгүй</b> байгаарай. Өрөөний дуу чимээг хэмжинэ.</p>
+    <div class="meter"><i id="room-level"></i></div>
     <p class="status" id="room-status"></p>
     <div class="row"><button class="pri" id="room-btn" onclick="roomCheck()">Шалгах</button><button id="room-next" class="hide" onclick="go('mic')">Үргэлжлүүлэх ▶</button></div>
     <p class="mut" style="margin-top:16px">Таны цаг гаргаж хийсэн бичлэг бидэнд маш үнэтэй. Арын чимээ (зурагт, хөгжим, хүмүүсийн яриа,
@@ -132,6 +133,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
       сонсогдсон горимынхаа <b>дугуйг</b> сонгоод «Үргэлжлүүлэх ▶» дарна уу.</p>
     <div class="sentence" id="mt-text" lang="mn">Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.</div>
     <details><summary class="mut">Өгүүлбэр солих</summary><textarea id="mt-edit" rows="2"></textarea></details>
+    <div class="meter"><i id="mic-level"></i></div>
     <div id="mt-modes"></div>
     <p class="status" id="mic-status"></p>
     <div class="row"><button class="pri" id="mt-next" disabled onclick="mtContinue()">Үргэлжлүүлэх ▶</button></div>
@@ -145,6 +147,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <p class="red">Алдаатай уншихгүйн тулд бичиж эхлэхээс өмнө нэг удаа сайн уншаад бэлдсэний дараа бичээрэй. Алдаатай уншсан бол дахин бичиж засаарай.</p>
     <div class="sentence" id="r-text" lang="mn"></div>
     <textarea id="r-edit" class="hide" rows="3"></textarea>
+    <div class="meter"><i id="r-level"></i></div>
     <button class="rec" id="r-btn" onclick="toggleRec()">● Бичих</button>
     <p class="status" id="r-status">Товчийг дараад уншаад, дуусмагц дахин дарна уу.</p>
     <div id="r-after" class="row hide">
@@ -207,12 +210,19 @@ function go(name, at) {
   curScreen = name;
   $("back-btn").classList.toggle("hide", !BACK[name]);
   $("back-btn").disabled = false;
-  $("float-meter").classList.toggle("hide", !(name === "room" || name === "mic" || name === "record"));
   if (name === "record") startRecordScreen(at);
   if (name === "mic") renderMicTest();
   if (name === "room") resetRoom();
   window.scrollTo(0, 0);
+  updateFloatMeter();
 }
+// the level meter lives inside each screen; once the volunteer scrolls past half a viewport,
+// the fixed bar at the top takes over so the level never disappears
+function updateFloatMeter() {
+  const show = (curScreen === "room" || curScreen === "mic" || curScreen === "record") && window.scrollY > innerHeight / 2;
+  $("float-meter").classList.toggle("hide", !show);
+}
+addEventListener("scroll", updateFloatMeter, { passive: true });
 async function api(path, opt = {}) {
   const r = await fetch(path, opt);
   if (!r.ok) throw new Error((await r.text()) || r.status);
@@ -368,7 +378,7 @@ function meterLoop() {
     S.analyser.getFloatTimeDomainData(buf);
     let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v));
     const db = 20 * Math.log10(p + 1e-6);
-    $("f-level").style.width = Math.min(100, Math.max(0, (db + 60) / 60 * 100)) + "%";
+    $("f-level").style.width = $("room-level").style.width = $("mic-level").style.width = $("r-level").style.width = Math.min(100, Math.max(0, (db + 60) / 60 * 100)) + "%";
     const now = performance.now();
     if (S.rec && S.autoCb) {
       if (db > SILENCE_DB) { S.voiceAt = now; S.speechSeen = true; }
