@@ -11,7 +11,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-main{max-width:640px;margin:0 auto;padding:16px}
+main{max-width:640px;margin:0 auto;padding:28px 16px 70px}
 .card{background:var(--card);border-radius:var(--r);padding:20px;margin:12px 0;box-shadow:0 1px 3px #0002}
 h1{font-size:24px;margin:4px 0 12px}h2{font-size:20px;margin:0 0 10px}
 p{margin:8px 0}.mut{color:var(--mut);font-size:15px}
@@ -48,11 +48,15 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .auto{font-weight:400;font-size:15px;margin:12px 0 0}
 .mt{border-top:1px solid #9aa6b233;padding:12px 0}.mt b{display:block;margin-bottom:4px}.mt .chk{margin-top:8px}.mt-stats{font-size:14px;margin-top:6px;white-space:pre-line}
 .steps{display:flex;gap:6px;margin-bottom:6px}.steps i{flex:1;height:4px;border-radius:4px;background:#9aa6b244}.steps i.on{background:var(--pri)}
+#float-meter{position:fixed;top:0;left:0;right:0;z-index:40;padding:5px 12px;background:#1b1f2422;backdrop-filter:blur(4px)}
+#float-meter>i{display:block;height:10px;width:0;border-radius:6px;background:linear-gradient(90deg,#1e7a3c,#a15c00 75%,#b3261e 92%)}
+#back-btn{position:fixed;right:14px;bottom:16px;z-index:50;border-radius:22px;background:var(--card);color:var(--ink);padding:12px 16px;box-shadow:0 2px 12px #0006;touch-action:none;cursor:grab}
 </style>
 </head>
 <body>
 <main>
-  <div id="back-row" class="hide" style="margin:2px 0 6px"><button class="small" id="back-btn" onclick="goBack()">← Буцах</button></div>
+  <div id="float-meter" class="hide"><i id="f-level"></i></div>
+  <button id="back-btn" class="small hide" onclick="if(!this.dataset.dragged)goBack()">← Буцах</button>
   <div class="steps" id="steps"><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
   <!-- 1. welcome -->
@@ -112,7 +116,6 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
   <section id="s-room" class="card hide">
     <h2>Микрофон шалгах</h2>
     <p>«Шалгах» дарж <b>5 секунд чимээгүй</b> байгаарай. Өрөөний дуу чимээг хэмжинэ.</p>
-    <div class="meter"><i id="room-level"></i></div>
     <p class="status" id="room-status"></p>
     <div class="row"><button class="pri" id="room-btn" onclick="roomCheck()">Шалгах</button><button id="room-next" class="hide" onclick="go('mic')">Үргэлжлүүлэх ▶</button></div>
     <p class="mut" style="margin-top:16px">Таны цаг гаргаж хийсэн бичлэг бидэнд маш үнэтэй. Арын чимээ (зурагт, хөгжим, хүмүүсийн яриа,
@@ -129,7 +132,6 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
       сонсогдсон горимынхаа <b>дугуйг</b> сонгоод «Үргэлжлүүлэх ▶» дарна уу.</p>
     <div class="sentence" id="mt-text" lang="mn">Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.</div>
     <details><summary class="mut">Өгүүлбэр солих</summary><textarea id="mt-edit" rows="2"></textarea></details>
-    <div class="meter"><i id="mic-level"></i></div>
     <div id="mt-modes"></div>
     <p class="status" id="mic-status"></p>
     <div class="row"><button class="pri" id="mt-next" disabled onclick="mtContinue()">Үргэлжлүүлэх ▶</button></div>
@@ -140,10 +142,9 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
   <section id="s-record" class="card hide">
     <div class="top"><span id="r-pos"></span><span id="r-min"></span></div>
     <div class="bar"><i id="r-bar"></i></div>
-    <p class="mut">Алдаатай уншихгүйн тулд бичиж эхлэхээс өмнө нэг удаа сайн уншаад бэлдсэний дараа бичээрэй. Алдаатай уншсан бол дахин бичиж засаарай.</p>
+    <p class="red">Алдаатай уншихгүйн тулд бичиж эхлэхээс өмнө нэг удаа сайн уншаад бэлдсэний дараа бичээрэй. Алдаатай уншсан бол дахин бичиж засаарай.</p>
     <div class="sentence" id="r-text" lang="mn"></div>
     <textarea id="r-edit" class="hide" rows="3"></textarea>
-    <div class="meter"><i id="r-level"></i></div>
     <button class="rec" id="r-btn" onclick="toggleRec()">● Бичих</button>
     <p class="status" id="r-status">Товчийг дараад уншаад, дуусмагц дахин дарна уу.</p>
     <div id="r-after" class="row hide">
@@ -204,8 +205,9 @@ function go(name, at) {
   [...$("steps").children].forEach((e, i) => e.classList.toggle("on", i <= k));
   $("steps").classList.toggle("hide", name === "welcome" || name === "done" || name === "mine");
   curScreen = name;
-  $("back-row").classList.toggle("hide", !BACK[name]);
+  $("back-btn").classList.toggle("hide", !BACK[name]);
   $("back-btn").disabled = false;
+  $("float-meter").classList.toggle("hide", !(name === "room" || name === "mic" || name === "record"));
   if (name === "record") startRecordScreen(at);
   if (name === "mic") renderMicTest();
   if (name === "room") resetRoom();
@@ -366,7 +368,7 @@ function meterLoop() {
     S.analyser.getFloatTimeDomainData(buf);
     let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v));
     const db = 20 * Math.log10(p + 1e-6);
-    $("mic-level").style.width = $("room-level").style.width = $("r-level").style.width = Math.min(100, Math.max(0, (db + 60) / 60 * 100)) + "%";
+    $("f-level").style.width = Math.min(100, Math.max(0, (db + 60) / 60 * 100)) + "%";
     const now = performance.now();
     if (S.rec && S.autoCb) {
       if (db > SILENCE_DB) { S.voiceAt = now; S.speechSeen = true; }
@@ -705,7 +707,7 @@ async function finish() {
   go("done");
 }
 document.addEventListener("keydown", e => {
-  if ($("s-record").classList.contains("hide") || e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
+  if ($("s-record").classList.contains("hide") || /TEXTAREA|INPUT|BUTTON|SELECT/.test(e.target.tagName)) return;
   if (e.code === "Space") { e.preventDefault(); toggleRec(); } else if (e.code === "ArrowRight") move(1); else if (e.code === "ArrowLeft") move(-1);
 });
 
@@ -722,6 +724,30 @@ $("r-auto").addEventListener("change", e => localStorage.setItem("mnvoice_auto",
     } catch (e) { localStorage.removeItem("mnvoice_token"); S.token = null; }
   }
   go("welcome");
+})();
+// floating back button: draggable, position remembered per phone; a quick tap still acts as a click
+(function () {
+  const b = $("back-btn");
+  const place = (x, y) => { b.style.left = x + "px"; b.style.top = y + "px"; b.style.right = "auto"; b.style.bottom = "auto"; };
+  try { const p = JSON.parse(localStorage.getItem("mnvoice_back_xy")); if (p) place(p.x, p.y); } catch (e) {}
+  let st = null;
+  b.addEventListener("pointerdown", e => {
+    st = { gx: e.clientX - b.offsetLeft, gy: e.clientY - b.offsetTop, sx: e.clientX, sy: e.clientY, moved: false };
+    b.setPointerCapture(e.pointerId);
+  });
+  b.addEventListener("pointermove", e => {
+    if (!st) return;
+    if (Math.abs(e.clientX - st.sx) + Math.abs(e.clientY - st.sy) > 8) st.moved = true;
+    place(Math.max(0, Math.min(innerWidth - b.offsetWidth, e.clientX - st.gx)),
+          Math.max(0, Math.min(innerHeight - b.offsetHeight, e.clientY - st.gy)));
+  });
+  b.addEventListener("pointerup", () => {
+    if (st && st.moved) {  // swallow the click that a drag ends with, and remember the spot
+      localStorage.setItem("mnvoice_back_xy", JSON.stringify({ x: b.offsetLeft, y: b.offsetTop }));
+      b.dataset.dragged = "1"; setTimeout(() => delete b.dataset.dragged, 200);
+    }
+    st = null;
+  });
 })();
 </script>
 </body>
