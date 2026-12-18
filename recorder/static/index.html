@@ -27,7 +27,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .top{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--mut)}
 .bar{height:8px;background:#9aa6b233;border-radius:8px;overflow:hidden;margin:8px 0}.bar>i{display:block;height:100%;background:var(--pri);width:0}
 .rec{width:96px;height:96px;border-radius:50%;background:var(--bad);color:#fff;font-size:15px;font-weight:700;display:block;margin:14px auto 6px;box-shadow:0 4px 14px #b3261e55}
-.rec.on{animation:pulse 1.2s infinite;border-radius:28px}
+.rec.on{animation:pulse 1.2s infinite;border-radius:28px;background:#eab308;color:#1b1f24}
 @keyframes pulse{50%{box-shadow:0 0 0 14px #b3261e22}}
 .meter{height:10px;border-radius:6px;background:#9aa6b233;overflow:hidden}.meter>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1e7a3c,#a15c00 75%,#b3261e 92%)}
 .status{min-height:1.6em;text-align:center;font-weight:600}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
@@ -50,7 +50,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .steps{display:flex;gap:6px;margin-bottom:6px}.steps i{flex:1;height:4px;border-radius:4px;background:#9aa6b244}.steps i.on{background:var(--pri)}
 #float-meter{position:fixed;top:0;left:0;right:0;z-index:40;padding:5px 12px;background:#1b1f2422;backdrop-filter:blur(4px)}
 #float-meter>i{display:block;height:10px;width:0;border-radius:6px;background:linear-gradient(90deg,#1e7a3c,#a15c00 75%,#b3261e 92%)}
-#back-btn{position:fixed;right:14px;bottom:16px;z-index:50;border-radius:22px;background:var(--card);color:var(--ink);padding:12px 16px;box-shadow:0 2px 12px #0006;touch-action:none;cursor:grab}
+#back-btn{position:fixed;left:14px;top:30px;z-index:50;border-radius:22px;background:var(--card);color:var(--ink);padding:12px 16px;box-shadow:0 2px 12px #0006;touch-action:none;cursor:grab}
 </style>
 </head>
 <body>
@@ -605,6 +605,7 @@ async function toggleRec() {
   const b = $("r-btn");
   if (!S.rec) {
     stopPlay(); // do not record the playback
+    if (autoAdv) { clearTimeout(autoAdv.t); autoAdv = null; }  // a new take cancels the pending auto-advance
     S.chunks = []; S.rec = true; b.classList.add("on"); b.textContent = "■ Зогсоох";
     S.autoCb = () => toggleRec(); S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
     $("back-btn").disabled = true;
@@ -635,7 +636,8 @@ async function upload(force) {
       $("r-status").textContent = "Хадгаллаа ✓" + (warn.length ? " (" + warn.join(", ") + ")" : "");
       $("r-force").classList.add("hide");
       await refreshMe(); breakCheck();
-      if ($("r-auto").checked) setTimeout(() => { if (!S.rec && !playing) move(1); }, warn.length ? 1800 : 700);
+      if (S.lastBlob) play(S.lastBlob, $("r-play"));  // listen to the take right away
+      if ($("r-auto").checked) armAutoNext(warn.length ? 2200 : 1200);
       else $("r-next").classList.remove("hide"); // stay: listen first, then go on
     } else {
       $("r-status").className = "status bad";
@@ -649,6 +651,22 @@ async function upload(force) {
     }
   } catch (e) { $("r-status").className = "status bad"; $("r-status").textContent = "Илгээж чадсангүй: " + e.message; }
   $("r-btn").disabled = false;
+}
+// auto-advance after a saved take: the take plays on its own first, then a short rest before the
+// next sentence. Pressing record (or unchecking auto) during the rest cancels the advance.
+let autoAdv = null;
+function armAutoNext(rest) {
+  if (autoAdv) clearTimeout(autoAdv.t);
+  autoAdv = { t: null };
+  const waitPlay = () => {
+    if (!autoAdv) return;
+    if (playing || S.rec) { autoAdv.t = setTimeout(waitPlay, 250); return; }  // also waits for a manual replay
+    autoAdv.t = setTimeout(() => {
+      autoAdv = null;
+      if ($("r-auto").checked && !$("s-record").classList.contains("hide")) move(1);
+    }, rest);
+  };
+  waitPlay();
 }
 function forceSave() { if (S.lastBlob) upload(true); }
 // ---------- listening back (one sound at a time; the button shows ⏸ while it plays) ----------
