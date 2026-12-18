@@ -943,7 +943,14 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	if rmsDB < -35 {
 		issues = append(issues, "too_quiet")
 	}
-	noisy := noiseDB > uploadMaxNoiseDB()
+	// The page's capture gain (the mic level screen) is baked into the file, so undo it before
+	// the noise gate: boosting a weak mic with gain must not read as a noisy room. The metrics
+	// logged below stay as measured.
+	gainDB := 0.0
+	if g, err := strconv.ParseFloat(r.FormValue("gain"), 64); err == nil && g >= 0.2 && g <= 4 {
+		gainDB = 20 * math.Log10(g)
+	}
+	noisy := noiseDB-gainDB > uploadMaxNoiseDB()
 	if noisy {
 		issues = append(issues, "noisy")
 	}
