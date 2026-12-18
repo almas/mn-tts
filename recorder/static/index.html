@@ -47,6 +47,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .play.on{background:var(--pri);color:#fff}
 .auto{font-weight:400;font-size:15px;margin:12px 0 0}
 .mt{border-top:1px solid #9aa6b233;padding:12px 0}.mt b{display:block;margin-bottom:4px}.mt .chk{margin-top:8px}.mt-stats{font-size:14px;margin-top:6px;white-space:pre-line}
+.mt-rec.on{background:#eab308;color:#1b1f24}
 .steps{display:flex;gap:6px;margin-bottom:6px}.steps i{flex:1;height:4px;border-radius:4px;background:#9aa6b244}.steps i.on{background:var(--pri)}
 #float-meter{position:fixed;top:0;left:0;right:0;z-index:40;padding:5px 12px;background:#1b1f2422;backdrop-filter:blur(4px)}
 #float-meter>i{display:block;height:10px;width:0;border-radius:6px;background:linear-gradient(90deg,#1e7a3c,#a15c00 75%,#b3261e 92%)}
@@ -563,7 +564,7 @@ function renderMicTest() {
       row.blob = wavBlob(blocks, rate);
       const a = analyse(all, rate); out.className = "mt-stats " + a.cls; out.textContent = a.text;
       const g = a.speech != null ? autoGain(a) : null;  // next takes and the real recording use this level
-      document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = false; });
+      document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = false; b.classList.remove("on"); });
       recB.textContent = MT_AGAIN; playB.disabled = false; $("back-btn").disabled = false;
       rad.disabled = false;
       $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимынхаа дугуйг сонгоорой." +
@@ -576,7 +577,7 @@ function renderMicTest() {
       try { await openStream(id); } catch (e) { $("mic-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; return; }
       S.chunks = [];
       S.rec = true; S.autoCb = finishTake; S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
-      mtBusy = id; recB.textContent = MT_STOP; $("back-btn").disabled = true;
+      mtBusy = id; recB.textContent = MT_STOP; recB.classList.add("on"); $("back-btn").disabled = true;
       document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = b !== recB; });
       $("mic-status").className = "status"; $("mic-status").textContent = "Бичиж байна… Өгүүлбэрээ уншаад «Зогсоох» дарна уу (чимээгүй болоход автоматаар зогсоно).";
     };
