@@ -22,7 +22,7 @@ PY
 # TTS: fine-tuned weights on Common Voice 24 (Apache-2.0, derivative of the above); round-trip CER 16.1%
 if [ ! -f models/vits_round2_best.pth ]; then
   curl -fL -o models/vits_round2_best.pth.part \
-    https://github.com/almas/mn-ocr/releases/download/tts-vits-round2/mn_vits_cv24_round2.pth
+    https://github.com/almas/mn-tts/releases/download/tts-vits-round2/mn_vits_cv24_round2.pth
   echo "3c56b107b0358967cdd18f95920a1073f3bca51b9b90212acf5dce9270c5098d  models/vits_round2_best.pth.part" | sha256sum -c - \
     && mv models/vits_round2_best.pth.part models/vits_round2_best.pth
 fi
