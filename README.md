@@ -134,6 +134,9 @@ room check measures the noise floor raw (gain 1) and sends it back; every mic te
 its measured speech level (p95 of frame levels) lands at `AUTO_TARGET_DB` (-18 dBFS), capped so the boosted room
 floor stays at or below `AUTO_NOISE_CAP_DB` (-45 dBFS). The gain is baked into the WAV, sent to the server as
 `gain` and undone before the noise gate, so raising a weak mic does not make the take look noisy.
+The gain is also capped by the take's measured peak (`AUTO_PEAK_DB`, -2 dBFS); if an upload is still
+rejected as clipping, the page lowers the take's level and the remembered gain together and re-sends
+it by itself, so a hot mic does not make the volunteer fail over and over.
 
 A take stops by itself once it goes quiet, instead of waiting for the volunteer to press stop: after at least one
 frame above `SILENCE_DB` (-42 dBFS, which is above any room that passes the room check and below normal speech),

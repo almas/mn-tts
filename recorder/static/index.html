@@ -431,12 +431,14 @@ function meterLoop() {
 // auto capture gain: the level screen experiment failed on real phones, so the wizard computes it.
 // Each mic test 2 take brings the speech (p95 of its frame levels) to AUTO_TARGET_DB; the room noise
 // floor measured raw in the room check caps how much we may add, so a boosted weak mic never pushes
-// the recorded floor past AUTO_NOISE_CAP_DB. The upload sends this gain and the server subtracts it
+// the recorded floor past AUTO_NOISE_CAP_DB, and the peak cap keeps a hot mic below AUTO_PEAK_DB so
+// the take does not come back as clipping. The upload sends this gain and the server subtracts it
 // before the noise gate. 0.2..4× matches the range the server accepts.
-const AUTO_TARGET_DB = -18, AUTO_NOISE_CAP_DB = -45;
+const AUTO_TARGET_DB = -18, AUTO_NOISE_CAP_DB = -45, AUTO_PEAK_DB = -2;
 function autoGain(a) {
   let g = Math.pow(10, (AUTO_TARGET_DB - a.speech) / 20);
   if (typeof S.roomFloorDb === "number") g = Math.min(g, Math.pow(10, (AUTO_NOISE_CAP_DB - S.roomFloorDb) / 20));
+  if (typeof a.peak === "number" && a.peak > 0) g = Math.min(g, Math.pow(10, (AUTO_PEAK_DB - 20 * Math.log10(a.peak)) / 20));
   g = Math.min(4, Math.max(0.2, g));
   if (S.gain) S.gain.gain.value = g;
   localStorage.setItem("mnvoice_gain", String(g));
@@ -527,7 +529,7 @@ function analyse(s, rate) {
   }
   const cls = gap >= 35 && !tone && !clip ? "ok" : gap >= 25 ? "warn" : "bad";
   const word = { ok: "Сайн", warn: "Дунд зэрэг", bad: "Муу" }[cls];
-  return { cls, noise, speech, text: `${word}: арын чимээ ${noise.toFixed(0)} dB · яриа ${speech.toFixed(0)} dB · зөрүү ${gap.toFixed(0)} dB` +
+  return { cls, noise, speech, peak, text: `${word}: арын чимээ ${noise.toFixed(0)} dB · яриа ${speech.toFixed(0)} dB · зөрүү ${gap.toFixed(0)} dB` +
     (clip ? ` · ${clip} хэсэг хэт чанга, дуу тасарсан` : "") +
     `\nТогтмол дуу: ${tone || "алга"}` +
     `\n${rate} Гц · оргил ${(20 * Math.log10(peak + 1e-9)).toFixed(1)} dB` };
@@ -568,7 +570,7 @@ function renderMicTest() {
       recB.textContent = MT_AGAIN; playB.disabled = false; $("back-btn").disabled = false;
       rad.disabled = false;
       $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимынхаа дугуйг сонгоорой." +
-        (g ? ` Дууны түвшин автоматаар ${g.toFixed(1)}× болоор тохирууллаа.` : "");
+        (g ? ` Дууны түвшин автоматаар ${g.toFixed(1)}× болгон тохирууллаа.` : "");
     };
     recB.onclick = async () => {
       if (mtBusy && mtBusy !== id) return;
@@ -641,7 +643,7 @@ async function toggleRec() {
     await upload(false);
   }
 }
-async function upload(force) {
+async function upload(force, fixed) {
   $("r-status").className = "status"; $("r-status").textContent = "Шалгаж байна…"; $("r-btn").disabled = true;
   const fd = new FormData();
   fd.append("token", S.token); fd.append("sentence_id", S.cur.id); fd.append("text", S.lastText);
@@ -661,6 +663,23 @@ async function upload(force) {
       if (S.lastBlob) play(S.lastBlob, $("r-play"));  // listen to the take right away
       if ($("r-auto").checked) armAutoNext(warn.length ? 2200 : 1200);
       else $("r-next").classList.remove("hide"); // stay: listen first, then go on
+    } else if (!fixed && r.issues.length === 1 && r.issues[0] === "clipping") {
+      // too loud: lower the take and the remembered capture gain, then send it again by itself —
+      // a hot mic would otherwise make the volunteer fail over and over
+      try {
+        const g0 = micGainVal(), g = Math.min(4, Math.max(0.2, g0 * Math.min(1, 0.8 / r.peak)));
+        const buf = await S.ctx.decodeAudioData(await S.lastBlob.arrayBuffer()), s = buf.getChannelData(0);
+        const out = new Float32Array(s.length);
+        for (let i = 0; i < s.length; i++) out[i] = s[i] * (g / g0);
+        S.lastBlob = wavBlob([out], buf.sampleRate);
+        S.gain.gain.value = g; localStorage.setItem("mnvoice_gain", String(g));
+        $("r-status").textContent = "Дуу хэт чанга байсан тул түвшинг автоматаар буулгаж дахин илгээлээ…";
+        await upload(force, true);
+        return;  // the retry reports the result itself
+      } catch (e) { /* could not lower it here: fall through to the message below */ }
+      $("r-status").className = "status bad";
+      $("r-status").textContent = warn.join(" · ") + " — дахин бичнэ үү.";
+      $("r-force").classList.remove("hide");
     } else {
       $("r-status").className = "status bad";
       if (r.issues.includes("noisy")) {  // noisy takes are never saved, so no "save anyway"
