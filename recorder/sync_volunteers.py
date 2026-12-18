@@ -19,6 +19,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "tts"))
+sys.path.insert(0, os.environ.get("MN_STT_DIR", str(ROOT.parent / "mn-stt")))  # stt.mnstt: https://github.com/almas/mn-stt
 RAW, OUT = ROOT / "data/volunteers/raw", ROOT / "data/tts_vol"
 SR = 22050
 RESERVED = {"spk_0115", "spk_0282", "spk_0121"}  # used by the Common Voice voices

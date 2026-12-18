@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, os.environ.get("MN_STT_DIR", str(ROOT.parent / "mn-stt")))  # stt.mnstt: https://github.com/almas/mn-stt
 import jiwer, librosa
 from stt.mnstt import Transcriber, normalize_for_eval
 from tts.mntts import TTS

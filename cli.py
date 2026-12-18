@@ -32,44 +32,6 @@ def cmd_tts(args):
     t.save(wav, args.output)
 
 
-def cmd_stt(args):
-    from stt.mnstt import Transcriber, to_srt
-
-    s = Transcriber(backend="ct2", device="cpu" if args.cpu else "cuda")
-    multi = len(args.audio) > 1
-
-    for path in args.audio:
-        if multi:
-            print(f"# {path}")
-
-        r = s.transcribe(path)
-
-        if args.json:
-            print(json.dumps(r, ensure_ascii=False))
-        elif args.srt:
-            print(to_srt(r["segments"]))
-        else:
-            print(r["text"])
-
-
-def cmd_ocr(args):
-    from ocr.mnocr import OCR
-
-    o = OCR(device="cpu" if args.cpu else None)
-    multi = len(args.image) > 1
-
-    for path in args.image:
-        if multi:
-            print(f"# {path}")
-
-        r = o.read(path, layout=args.layout)
-
-        if args.json:
-            print(json.dumps(r, ensure_ascii=False))
-        else:
-            print(r["text"])
-
-
 def cmd_speakers(args):
     import torch
     from tts.mntts import TTS
@@ -94,20 +56,6 @@ def main():
     tts.add_argument("--file", default=None)
     tts.add_argument("--cpu", action="store_true")
     tts.set_defaults(func=cmd_tts)
-
-    stt = sub.add_parser("stt")
-    stt.add_argument("audio", nargs="+")
-    stt.add_argument("--srt", action="store_true")
-    stt.add_argument("--json", action="store_true")
-    stt.add_argument("--cpu", action="store_true")
-    stt.set_defaults(func=cmd_stt)
-
-    ocr = sub.add_parser("ocr")
-    ocr.add_argument("image", nargs="+")
-    ocr.add_argument("--layout", default="page", choices=["page", "column", "line"])
-    ocr.add_argument("--json", action="store_true")
-    ocr.add_argument("--cpu", action="store_true")
-    ocr.set_defaults(func=cmd_ocr)
 
     speakers = sub.add_parser("speakers")
     speakers.add_argument("--backend", default="vits", choices=["mms", "vits"])

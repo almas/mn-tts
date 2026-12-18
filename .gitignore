@@ -9,8 +9,6 @@ models/
 data/
 logs/
 samples/
-third_party/fonts/
-third_party/oron-tts/
 # build output
 recorder/mnvoice-recorder
 web/mntts/node_modules/

@@ -1,18 +1,10 @@
 #!/usr/bin/env bash
-# Download models and fonts into ./models and ./third_party (none are stored in git).
-# usage: bash scripts/setup.sh            # STT + commercial-safe TTS + OCR fonts
+# Download the TTS models into ./models (none are stored in git).
+# usage: bash scripts/setup.sh            # commercial-safe TTS (VITS, fine-tuned weights)
 #        WITH_MMS=1 bash scripts/setup.sh # also MMS-TTS (CC-BY-NC: non-commercial only)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p models third_party/fonts
-
-# STT: BuzzASR/mongolian (MIT) -> CTranslate2, then fix its special-token ids
-if [ ! -f models/buzzasr-mn-ct2/model.bin ]; then
-  hf download BuzzASR/mongolian --local-dir models/BuzzASR__mongolian
-  ct2-transformers-converter --model models/BuzzASR__mongolian --output_dir models/buzzasr-mn-ct2 \
-    --quantization float16 --copy_files tokenizer_config.json preprocessor_config.json
-  python stt/fix_ct2_vocab.py models/BuzzASR__mongolian models/buzzasr-mn-ct2
-fi
+mkdir -p models
 
 # TTS: Mongolian VITS (Apache-2.0); its config points at the author's paths, so write a local copy
 if [ ! -f models/Bokhbat__mongolian-vits-tts/best_model.pth ]; then
@@ -39,8 +31,4 @@ if [ "${WITH_MMS:-0}" = 1 ] && [ ! -d models/facebook__mms-tts-mon ]; then
   hf download facebook/mms-tts-mon --local-dir models/facebook__mms-tts-mon
 fi
 
-# OCR fonts (OFL-1.1); Noto Sans Mongolian comes from the OS (apt install fonts-noto-core)
-[ -d third_party/fonts/Mongolian-Hudum-Fonts-Archive ] || \
-  git clone --depth 1 https://github.com/Open-Typography-Foundation/Mongolian-Hudum-Fonts-Archive \
-    third_party/fonts/Mongolian-Hudum-Fonts-Archive
 echo "setup done"
