@@ -52,6 +52,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 </head>
 <body>
 <main>
+  <div id="back-row" class="hide" style="margin:2px 0 6px"><button class="small" id="back-btn" onclick="goBack()">← Буцах</button></div>
   <div class="steps" id="steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
   <!-- 1. welcome -->
@@ -97,7 +98,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <label for="p-device">Бичих төхөөрөмж</label><select id="p-device"><option value="phone">Утасны микрофон</option><option value="headset">Чихэвчний микрофон</option><option value="usb">USB / мэргэжлийн микрофон</option><option value="laptop">Зөөврийн компьютер</option></select>
     <label for="p-contact">Холбоо барих (заавал биш)</label><input id="p-contact" placeholder="и-мэйл эсвэл утас" maxlength="100">
     <p class="mut">Холбоо барих мэдээлэл нь зөвхөн бичлэгээ устгуулах хүсэлт гаргахад хэрэгтэй.</p>
-    <div class="row"><button onclick="go('consent')">Буцах</button><button class="pri" onclick="createSpeaker()">Үргэлжлүүлэх</button></div>
+    <div class="row"><button class="pri" onclick="createSpeaker()">Үргэлжлүүлэх</button></div>
     <p class="status bad" id="p-err"></p>
   </section>
 
@@ -203,6 +204,14 @@ const S = { token: null, me: null, idx: 0, total: 0, cur: null, rec: false, chun
 const ISSUE = { too_short: "Хэт богино байна", too_long: "Хэт урт байна", clipping: "Хэт чанга — утсаа арай холдуулаарай",
   too_quiet: "Хэт сул — ойртож, арай чанга уншаарай", noisy: "Орчны дуу чимээ их байна", mismatch: "Текстээс зөрүүтэй уншсан байж магадгүй" };
 const ORDER = ["welcome", "consent", "profile", "save", "room", "gain", "mic", "record", "done", "mine"];
+// one global "← Буцах" for every screen except the first; mine and done both lead back to the record screen
+const BACK = { consent: "welcome", profile: "consent", save: "profile", room: "save", gain: "room", mic: "gain", record: "mic", mine: "record", done: "record" };
+let curScreen = "welcome";
+function goBack() {
+  if (S.rec || mtBusy) return;  // a take is running: stop it with the ⏹ on the same screen first
+  const prev = BACK[curScreen];
+  if (prev) go(prev);
+}
 
 function go(name, at) {
   stopPlay();
@@ -210,6 +219,9 @@ function go(name, at) {
   const k = Math.min(6, Math.max(0, ORDER.indexOf(name) - 1));
   [...$("steps").children].forEach((e, i) => e.classList.toggle("on", i <= k));
   $("steps").classList.toggle("hide", name === "welcome" || name === "done" || name === "mine");
+  curScreen = name;
+  $("back-row").classList.toggle("hide", !BACK[name]);
+  $("back-btn").disabled = false;
   if (name === "record") startRecordScreen(at);
   if (name === "mic") renderMicTest();
   if (name === "gain") renderGain();
@@ -226,6 +238,7 @@ const j = body => ({ method: "POST", headers: { "Content-Type": "application/jso
 // ---------- consent / profile ----------
 ["c1", "c2"].forEach(id => $(id).addEventListener("change", () => $("consent-next").disabled = !($("c1").checked && $("c2").checked)));
 async function createSpeaker() {
+  if (S.token) return go("save");  // profile opened with "Буцах" shows what was filled in; a second speaker is never made
   const name = $("p-name").value.trim(), age = $("p-age").value;
   if (!name) return $("p-err").textContent = "Нэр эсвэл хочоо оруулна уу.";
   if (!$("p-gender").value || !age) return $("p-err").textContent = "Хүйс, насаа сонгоно уу.";
@@ -449,10 +462,11 @@ async function roomCheck() {
   $("room-next").classList.add("hide");
   try { await ensureAudio(); } catch (e) { return $("room-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; }
   const gPrev = S.gain.gain.value; S.gain.gain.value = 1;  // the room limit is calibrated at gain 1
+  $("back-btn").disabled = true;
   $("room-btn").disabled = true; $("room-status").textContent = "Чимээгүй байгаарай… 5";
   let n = 5; const t = setInterval(() => { n--; if (n > 0) $("room-status").textContent = "Чимээгүй байгаарай… " + n; }, 1000);
   S.chunks = []; S.rec = true; await new Promise(r => setTimeout(r, 5000)); S.rec = false; clearInterval(t);
-  S.gain.gain.value = gPrev;
+  S.gain.gain.value = gPrev; $("back-btn").disabled = false;
   const fd = new FormData(); fd.append("file", wavBlob(pickChannel(S.chunks), S.ctx.sampleRate), "mic.wav");
   let pass = false;
   try {
@@ -546,7 +560,7 @@ function renderMicTest() {
         } catch (e) { out.className = "mt-stats mut"; out.textContent = "Бичлэгийг шинжилж чадсангүй. ▶ дарж сонсоорой."; }
       }
       document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = false; });
-      recB.textContent = MT_AGAIN; playB.disabled = false;
+      recB.textContent = MT_AGAIN; playB.disabled = false; $("back-btn").disabled = false;
       if (rad) rad.disabled = false;
       $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимынхаа дугуйг сонгоорой.";
     };
@@ -573,7 +587,7 @@ function renderMicTest() {
         } catch (e) { $("mic-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; return; }
       }
       S.rec = true; S.autoCb = finishTake; S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
-      mtBusy = m.id; recB.textContent = MT_STOP;
+      mtBusy = m.id; recB.textContent = MT_STOP; $("back-btn").disabled = true;
       document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = b !== recB; });
       $("mic-status").className = "status"; $("mic-status").textContent = "Бичиж байна… Өгүүлбэрээ уншаад «Зогсоох» дарна уу (чимээгүй болоход автоматаар зогсоно).";
     };
@@ -622,9 +636,11 @@ async function toggleRec() {
     stopPlay(); // do not record the playback
     S.chunks = []; S.rec = true; b.classList.add("on"); b.textContent = "■ Зогсоох";
     S.autoCb = () => toggleRec(); S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
+    $("back-btn").disabled = true;
     $("r-status").className = "status"; $("r-status").textContent = "Бичиж байна… (чимээгүй болоход автоматаар зогсоно)"; S.t0 = Date.now();
   } else {
     S.autoCb = null;
+    $("back-btn").disabled = false;
     await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
     S.rec = false; b.classList.remove("on"); b.textContent = "● Бичих";
     S.lastBlob = wavBlob(pickChannel(S.chunks), S.ctx.sampleRate); S.lastBlobIdx = S.idx; S.lastText = currentText();
