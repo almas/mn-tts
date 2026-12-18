@@ -53,7 +53,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 <body>
 <main>
   <div id="back-row" class="hide" style="margin:2px 0 6px"><button class="small" id="back-btn" onclick="goBack()">← Буцах</button></div>
-  <div class="steps" id="steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="steps" id="steps"><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
   <!-- 1. welcome -->
   <section id="s-welcome" class="card">
@@ -114,24 +114,10 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <p>«Шалгах» дарж <b>5 секунд чимээгүй</b> байгаарай. Өрөөний дуу чимээг хэмжинэ.</p>
     <div class="meter"><i id="room-level"></i></div>
     <p class="status" id="room-status"></p>
-    <div class="row"><button class="pri" id="room-btn" onclick="roomCheck()">Шалгах</button><button id="room-next" class="hide" onclick="go('gain')">Үргэлжлүүлэх ▶</button></div>
+    <div class="row"><button class="pri" id="room-btn" onclick="roomCheck()">Шалгах</button><button id="room-next" class="hide" onclick="go('mic')">Үргэлжлүүлэх ▶</button></div>
     <p class="mut" style="margin-top:16px">Таны цаг гаргаж хийсэн бичлэг бидэнд маш үнэтэй. Арын чимээ (зурагт, хөгжим, хүмүүсийн яриа,
       машины дуу, сэнс гэх мэт) орсон бичлэгийг яриа үүсгэгч сургахад ашиглах боломжгүй болж, таны хөдөлмөр дэмий үрэгдэнэ.
       Тиймээс нам гүм газар сонгож өгөхийг хүсье. Баярлалаа! 🙏</p>
-  </section>
-
-  <!-- 5b. input level: capture gain so the speech lands in the good zone before the mode comparison.
-       The room check above stayed raw (gain 1); this gain is sent with uploads and the server
-       subtracts it from the noise gate, so boosting a weak mic does not make the take "noisy". -->
-  <section id="s-gain" class="card hide">
-    <h2>Микрофонны түвшин тохируулах</h2>
-    <p>Доорх өгүүлбэрийг уншиж, гулсуур тохируулгыг хөдөлгөж дууны түвшинг тохиромжтой түвшинд тохируулна уу.</p>
-    <div class="sentence" id="g-text" lang="mn">Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.</div>
-    <div class="meter"><i id="g-level"></i></div>
-    <div class="row" style="align-items:center"><input type="range" id="g-slider" min="0.2" max="4" step="0.05" value="1" oninput="gainSet(this.value)"><span id="g-val" class="mut" style="flex:none;min-width:56px">1.00×</span></div>
-    <div class="row"><button class="small" id="g-rec" onclick="gainToggle()">● Бичих</button><button class="small play" id="g-play" disabled aria-label="Сонсох" onclick="play(gBlob, this)">▶ Сонсох</button></div>
-    <p class="status" id="g-status"></p>
-    <div class="row"><button class="pri" onclick="go('mic')">Үргэлжлүүлэх ▶</button></div>
   </section>
 
   <!-- 6. mic test 2: mictest.html's comparison inside the wizard — each mode records the same
@@ -201,9 +187,9 @@ const S = { token: null, me: null, idx: 0, total: 0, cur: null, rec: false, chun
             analyser: null, stream: null, lastBlob: null, lastText: "", sessionStart: Date.now(), lastBreak: Date.now(), consentVersion: "cc0-v1" };
 const ISSUE = { too_short: "Хэт богино байна", too_long: "Хэт урт байна", clipping: "Хэт чанга — утсаа арай холдуулаарай",
   too_quiet: "Хэт сул — ойртож, арай чанга уншаарай", noisy: "Орчны дуу чимээ их байна", mismatch: "Текстээс зөрүүтэй уншсан байж магадгүй" };
-const ORDER = ["welcome", "consent", "profile", "save", "room", "gain", "mic", "record", "done", "mine"];
+const ORDER = ["welcome", "consent", "profile", "save", "room", "mic", "record", "done", "mine"];
 // one global "← Буцах" for every screen except the first; mine and done both lead back to the record screen
-const BACK = { consent: "welcome", profile: "consent", save: "profile", room: "save", gain: "room", mic: "gain", record: "mic", mine: "record", done: "record" };
+const BACK = { consent: "welcome", profile: "consent", save: "profile", room: "save", mic: "room", record: "mic", mine: "record", done: "record" };
 let curScreen = "welcome";
 function goBack() {
   if (S.rec || mtBusy) return;  // a take is running: stop it with the ⏹ on the same screen first
@@ -214,7 +200,7 @@ function goBack() {
 function go(name, at) {
   stopPlay();
   for (const n of ORDER) $("s-" + n).classList.toggle("hide", n !== name);
-  const k = Math.min(6, Math.max(0, ORDER.indexOf(name) - 1));
+  const k = Math.min(5, Math.max(0, ORDER.indexOf(name) - 1));
   [...$("steps").children].forEach((e, i) => e.classList.toggle("on", i <= k));
   $("steps").classList.toggle("hide", name === "welcome" || name === "done" || name === "mine");
   curScreen = name;
@@ -222,7 +208,6 @@ function go(name, at) {
   $("back-btn").disabled = false;
   if (name === "record") startRecordScreen(at);
   if (name === "mic") renderMicTest();
-  if (name === "gain") renderGain();
   if (name === "room") resetRoom();
   window.scrollTo(0, 0);
 }
@@ -355,7 +340,7 @@ async function initAudio() {
   S.node.connect(mute); mute.connect(S.ctx.destination);
   meterLoop();
 }
-// capture gain from the level screen, 0.2..4×, remembered per phone (it is digital gain on top of the mic)
+// capture gain, 0.2..4×, set automatically from the take analysis, remembered per phone
 function micGainVal() { const v = parseFloat(localStorage.getItem("mnvoice_gain")); return v >= 0.2 && v <= 4 ? v : 1; }
 // (re)open the microphone in the given mode and feed it to the meter and the capture node
 async function openStream(mode) {
@@ -375,14 +360,13 @@ async function ensureAudio() { await openStream(micMode()); }
 // pauses inside a sentence (~0.8 s) but snappy enough at the end of one. If nothing is said at all for 4 s,
 // the take stops as well — the upload would only be rejected as too_quiet otherwise.
 const SILENCE_DB = -42, SILENCE_MS = 1500, SILENCE_START_MS = 4000;
-let gBusy = false, gBlob = null;
 function meterLoop() {
   const buf = new Float32Array(S.analyser.fftSize);
   const tick = () => {
     S.analyser.getFloatTimeDomainData(buf);
     let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v));
     const db = 20 * Math.log10(p + 1e-6);
-    $("mic-level").style.width = $("room-level").style.width = $("g-level").style.width = $("r-level").style.width = Math.min(100, Math.max(0, (db + 60) / 60 * 100)) + "%";
+    $("mic-level").style.width = $("room-level").style.width = $("r-level").style.width = Math.min(100, Math.max(0, (db + 60) / 60 * 100)) + "%";
     const now = performance.now();
     if (S.rec && S.autoCb) {
       if (db > SILENCE_DB) { S.voiceAt = now; S.speechSeen = true; }
@@ -394,37 +378,19 @@ function meterLoop() {
   };
   tick();
 }
-// ---------- level screen: set the capture gain while reading, with live feedback ----------
-function gainSet(v) {
-  const g = Math.min(4, Math.max(0.2, parseFloat(v) || 1));
+// auto capture gain: the level screen experiment failed on real phones, so the wizard computes it.
+// Each mic test 2 take brings the speech (p95 of its frame levels) to AUTO_TARGET_DB; the room noise
+// floor measured raw in the room check caps how much we may add, so a boosted weak mic never pushes
+// the recorded floor past AUTO_NOISE_CAP_DB. The upload sends this gain and the server subtracts it
+// before the noise gate. 0.2..4× matches the range the server accepts.
+const AUTO_TARGET_DB = -18, AUTO_NOISE_CAP_DB = -45;
+function autoGain(a) {
+  let g = Math.pow(10, (AUTO_TARGET_DB - a.speech) / 20);
+  if (typeof S.roomFloorDb === "number") g = Math.min(g, Math.pow(10, (AUTO_NOISE_CAP_DB - S.roomFloorDb) / 20));
+  g = Math.min(4, Math.max(0.2, g));
   if (S.gain) S.gain.gain.value = g;
   localStorage.setItem("mnvoice_gain", String(g));
-  $("g-val").textContent = g.toFixed(2) + "×";
-}
-function renderGain() {
-  $("g-slider").value = micGainVal();
-  $("g-val").textContent = micGainVal().toFixed(2) + "×";
-  $("g-status").className = "status"; $("g-status").textContent = "";
-  $("g-play").disabled = !gBlob;
-  ensureAudio().catch(() => { $("g-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; });
-}
-// level sample: record the sentence with the slider's gain and play it back — the volunteer
-// tunes by ear, no automatic verdict
-async function gainToggle() {
-  const b = $("g-rec");
-  if (gBusy) {
-    gBusy = false; S.autoCb = null; $("back-btn").disabled = false;
-    await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
-    S.rec = false;
-    gBlob = wavBlob(pickChannel(S.chunks), S.ctx.sampleRate);
-    b.textContent = "● Бичих"; $("g-play").disabled = false;
-    $("g-status").className = "status"; $("g-status").textContent = "▶ дарж сонсоорой. Сул сонсогдвол гулсагуур эсвэл зайгаа өөрчилж дахин бичнэ үү.";
-  } else {
-    try { await openStream(micMode()); } catch (e) { $("g-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; return; }
-    S.chunks = []; S.rec = true; S.autoCb = () => gainToggle(); S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
-    gBusy = true; b.textContent = "■ Зогсоох"; $("g-play").disabled = true; $("back-btn").disabled = true;
-    $("g-status").className = "status"; $("g-status").textContent = "Бичиж байна… Өгүүлбэрээ уншаад «Зогсоох» дарна уу (чимээгүй болоход автоматаар зогсоно).";
-  }
+  return g;
 }
 // chunks are [ch0, ch1, ...] per block: the channel with the best speech-to-background ratio, as plain blocks
 function pickChannel(chunks) {
@@ -471,6 +437,7 @@ async function roomCheck() {
   try {
     const r = await api("api/miccheck", { method: "POST", body: fd });
     pass = r.pass ?? r.verdict !== "noisy";  // older servers send no "pass"
+    if (typeof r.noise_db === "number") S.roomFloorDb = r.noise_db;  // raw floor, caps the auto gain later
     const msg = { quiet_room: ["ok", "Маш сайн — нам гүм орчин ✓"], ok: ["ok", "Болно ✓"],
       noisy: ["bad", "Орчинд дуу чимээ их байна. Илүү нам гүм газар очоод «Дахин шалгах» дарна уу."] }[r.verdict] || ["bad", r.verdict];
     const lim = r.limit_db != null ? `, ${r.limit_db.toFixed(0)} dB-ээс бага байх ёстой` : "";
@@ -510,7 +477,7 @@ function analyse(s, rate) {
   }
   const cls = gap >= 35 && !tone && !clip ? "ok" : gap >= 25 ? "warn" : "bad";
   const word = { ok: "Сайн", warn: "Дунд зэрэг", bad: "Муу" }[cls];
-  return { cls, text: `${word}: арын чимээ ${noise.toFixed(0)} dB · яриа ${speech.toFixed(0)} dB · зөрүү ${gap.toFixed(0)} dB` +
+  return { cls, noise, speech, text: `${word}: арын чимээ ${noise.toFixed(0)} dB · яриа ${speech.toFixed(0)} dB · зөрүү ${gap.toFixed(0)} dB` +
     (clip ? ` · ${clip} хэсэг хэт чанга, дуу тасарсан` : "") +
     `\nТогтмол дуу: ${tone || "алга"}` +
     `\n${rate} Гц · оргил ${(20 * Math.log10(peak + 1e-9)).toFixed(1)} dB` };
@@ -542,12 +509,14 @@ function renderMicTest() {
       recB.disabled = true;
       await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
       mtBusy = null; S.rec = false;
+      let g = null;
       if (m.usable) {
         const blocks = pickChannel(S.chunks), rate = S.ctx.sampleRate;
         const all = new Float32Array(blocks.reduce((n, b) => n + b.length, 0));
         let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
         row.blob = wavBlob(blocks, rate);
         const a = analyse(all, rate); out.className = "mt-stats " + a.cls; out.textContent = a.text;
+        if (a.speech != null) g = autoGain(a);  // next takes and the real recording use this level
       } else {
         const r0 = mrRec; mrRec = null;
         r0.mr.stop(); await r0.done; r0.stream.getTracks().forEach(t => t.stop()); r0.asrc.disconnect();
@@ -561,7 +530,8 @@ function renderMicTest() {
       document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = false; });
       recB.textContent = MT_AGAIN; playB.disabled = false; $("back-btn").disabled = false;
       if (rad) rad.disabled = false;
-      $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимынхаа дугуйг сонгоорой.";
+      $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимынхаа дугуйг сонгоорой." +
+        (g ? ` Дууны түвшин автоматаар ${g.toFixed(1)}× болоор тохирууллаа.` : "");
     };
     recB.onclick = async () => {
       if (mtBusy && mtBusy !== m.id) return;

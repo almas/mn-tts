@@ -77,8 +77,7 @@ trained on voices that are free for any use.
   checked for length, clipping, loudness and noise, and optionally re-transcribed
   by the STT service from [mn-stt](https://github.com/almas/mn-stt) (`REC_STT_URL`) so misread sentences are caught at once.
 - `recorder/static/index.html`: the wizard. Screens are intro, CC0 consent (18+),
-  profile, the resume link, mic test 1 (room noise), the level screen (capture gain), mic test 2 (capture modes),
-  then read and record.
+  profile, the resume link, mic test 1 (room noise), mic test 2 (capture modes), then read and record.
   Audio is captured as lossless 16-bit WAV
   in the browser. Keyboard: Space records, arrow keys move.
 - `recording/script.tsv`: 4,834 sentences from Common Voice (CC0), ordered so
@@ -127,17 +126,17 @@ The choice is kept in the browser (`localStorage` `mnvoice_mic`), a link with `?
 and returning volunteers go through both mic test steps again each time they continue. `MIC_DEFAULT` (`call`) is
 used only before a choice is made. The upload log line starts with `mode=...`.
 
-Level: the level screen between the two mic tests puts a gain node (`localStorage` `mnvoice_gain`, 0.2-4×) in
-front of the meter and the capture, so a weak microphone can be brought up to a usable level instead of being
-recorded too quiet. The volunteer reads the sentence, presses "Бичих"/"Сонсох" to hear back a sample recorded at
-the slider's setting, and settles the slider by ear — the screen makes no automatic verdict. The gain is baked
-into the WAV, sent to the server as `gain` and undone before the noise gate, so raising a weak mic does not make
-the take look noisy. The room check always measures at gain 1, because `REC_ROOM_MAX_DB` is a fixed room limit.
+Level: the capture gain (`localStorage` `mnvoice_gain`, 0.2-4×, a WebAudio gain node in front of the capture) is
+computed automatically — a manual level screen was tried and did not work on real phones, so it was dropped. The
+room check measures the noise floor raw (gain 1) and sends it back; every mic test 2 take then sets the gain so
+its measured speech level (p95 of frame levels) lands at `AUTO_TARGET_DB` (-18 dBFS), capped so the boosted room
+floor stays at or below `AUTO_NOISE_CAP_DB` (-45 dBFS). The gain is baked into the WAV, sent to the server as
+`gain` and undone before the noise gate, so raising a weak mic does not make the take look noisy.
 
 A take stops by itself once it goes quiet, instead of waiting for the volunteer to press stop: after at least one
 frame above `SILENCE_DB` (-42 dBFS, which is above any room that passes the room check and below normal speech),
-1.5 s without such a frame ends the recording (`SILENCE_MS`, the same rule for the level sample, mic test 2 takes
-and real recordings). If nothing is said at all for 4 s (`SILENCE_START_MS`), the take stops too.
+1.5 s without such a frame ends the recording (`SILENCE_MS`, the same rule for mic test 2 takes and real
+recordings). If nothing is said at all for 4 s (`SILENCE_START_MS`), the take stops too.
 
 Noise is checked strictly because a noisy take is useless for TTS. The room check runs before every session (also for
 returning volunteers) and only lets the volunteer continue when the median 50 ms level of 5 s of silence is below
