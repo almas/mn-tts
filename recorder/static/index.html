@@ -52,7 +52,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 </head>
 <body>
 <main>
-  <div class="steps" id="steps"><i></i><i></i><i></i><i></i></div>
+  <div class="steps" id="steps"><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
   <!-- 1. welcome -->
   <section id="s-welcome" class="card">
@@ -101,9 +101,24 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <p class="status bad" id="p-err"></p>
   </section>
 
-  <!-- 4. mic check: the same sentence in each capture mode, then the volunteer picks one -->
-  <section id="s-mic" class="card hide">
+  <!-- 4. how to come back later -->
+  <section id="s-save" class="card hide">
+    <div id="resume-box" class="save hide"></div>
+    <div class="row" style="margin-top:14px"><button class="pri" onclick="go('room')">Үргэлжлүүлэх ▶</button></div>
+  </section>
+
+  <!-- 5. room noise check -->
+  <section id="s-room" class="card hide">
     <h2>Микрофон шалгах</h2>
+    <p>«Шалгах» дарж <b>5 секунд чимээгүй</b> байгаарай. Өрөөний дуу чимээг хэмжинэ.</p>
+    <div class="meter"><i id="room-level"></i></div>
+    <p class="status" id="room-status"></p>
+    <div class="row"><button class="pri" id="room-btn" onclick="roomCheck()">Шалгах</button><button id="room-next" class="hide" onclick="go('mic')">Үргэлжлүүлэх ▶</button></div>
+  </section>
+
+  <!-- 6. capture mode: the same sentence in each mode, then the volunteer picks one -->
+  <section id="s-mic" class="card hide">
+    <h2>Микрофоны горим сонгох</h2>
     <p>Утас бүрийн микрофон өөр өөрөөр ажилладаг. Доорх өгүүлбэрийг <b>горим бүрээр нэг удаа</b> уншиж бичээд, ▶ дарж сонсоорой.
       Хамгийн тод, цэвэр сонсогдсон горимоо сонгоход бичлэг рүү шилжинэ.</p>
     <div class="sentence" id="mt-text" lang="mn">Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.</div>
@@ -111,10 +126,9 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <div id="mt-modes"></div>
     <p class="status" id="mic-status"></p>
     <p class="mut" id="mt-current"></p>
-    <div id="resume-box" class="save hide"></div>
   </section>
 
-  <!-- 5. record -->
+  <!-- 7. record -->
   <section id="s-record" class="card hide">
     <div class="top"><span id="r-pos"></span><span id="r-min"></span></div>
     <div class="bar"><i id="r-bar"></i></div>
@@ -164,12 +178,12 @@ const S = { token: null, me: null, idx: 0, total: 0, cur: null, rec: false, chun
             analyser: null, stream: null, lastBlob: null, lastText: "", sessionStart: Date.now(), lastBreak: Date.now(), consentVersion: "cc0-v1" };
 const ISSUE = { too_short: "Хэт богино байна", too_long: "Хэт урт байна", clipping: "Хэт чанга — утсаа арай холдуулаарай",
   too_quiet: "Хэт сул — ойртож, арай чанга уншаарай", noisy: "Орчны дуу чимээ их байна", mismatch: "Текстээс зөрүүтэй уншсан байж магадгүй" };
-const ORDER = ["welcome", "consent", "profile", "mic", "record", "done", "mine"];
+const ORDER = ["welcome", "consent", "profile", "save", "room", "mic", "record", "done", "mine"];
 
 function go(name, at) {
   stopPlay();
   for (const n of ORDER) $("s-" + n).classList.toggle("hide", n !== name);
-  const k = Math.min(3, Math.max(0, ORDER.indexOf(name) - 1));
+  const k = Math.min(5, Math.max(0, ORDER.indexOf(name) - 1));
   [...$("steps").children].forEach((e, i) => e.classList.toggle("on", i <= k));
   $("steps").classList.toggle("hide", name === "welcome" || name === "done" || name === "mine");
   if (name === "record") startRecordScreen(at);
@@ -192,7 +206,7 @@ async function createSpeaker() {
   try {
     const r = await api("api/speaker", j({ name, gender: $("p-gender").value, age_range: age, dialect: $("p-dialect").value,
       device: $("p-device").value, contact: $("p-contact").value.trim(), consent_version: S.consentVersion, consent_accepted: true }));
-    setToken(r.token); go("mic");
+    setToken(r.token); go("save");
   } catch (e) { $("p-err").textContent = "Алдаа: " + e.message; }
 }
 function setToken(t) {
@@ -321,7 +335,7 @@ function meterLoop() {
     S.analyser.getFloatTimeDomainData(buf);
     let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v));
     const w = Math.min(100, Math.max(0, (20 * Math.log10(p + 1e-6) + 60) / 60 * 100)) + "%";
-    $("mic-level").style.width = $("r-level").style.width = w;
+    $("mic-level").style.width = $("room-level").style.width = $("r-level").style.width = w;
     requestAnimationFrame(tick);
   };
   tick();
@@ -351,7 +365,23 @@ function wavBlob(chunks, rate) {
   let o = 44; for (const c of chunks) for (const v of c) { b.setInt16(o, Math.max(-1, Math.min(1, v)) * 0x7fff, true); o += 2; }
   return new Blob([b], { type: "audio/wav" });
 }
-// ---------- mic check: record the same sentence in each mode, listen, pick one ----------
+// ---------- room check: 5 seconds of silence, measured by the server ----------
+async function roomCheck() {
+  try { await ensureAudio(); } catch (e) { return $("room-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; }
+  $("room-btn").disabled = true; $("room-status").textContent = "Чимээгүй байгаарай… 5";
+  let n = 5; const t = setInterval(() => { n--; if (n > 0) $("room-status").textContent = "Чимээгүй байгаарай… " + n; }, 1000);
+  S.chunks = []; S.rec = true; await new Promise(r => setTimeout(r, 5000)); S.rec = false; clearInterval(t);
+  const fd = new FormData(); fd.append("file", wavBlob(pickChannel(S.chunks), S.ctx.sampleRate), "mic.wav");
+  try {
+    const r = await api("api/miccheck", { method: "POST", body: fd });
+    const msg = { quiet_room: ["ok", "Маш сайн — нам гүм орчин ✓"], ok: ["ok", "Болно ✓"], noisy: ["warn", "Орчинд дуу чимээ их байна. Боломжтой бол илүү нам гүм газар очоорой."] }[r.verdict] || ["warn", r.verdict];
+    $("room-status").innerHTML = `<span class="${msg[0]}">${msg[1]}</span> <span class="mut">(${r.noise_db.toFixed(0)} dB)</span>`;
+  } catch (e) { $("room-status").textContent = "Алдаа: " + e.message; }
+  $("room-btn").disabled = false; $("room-btn").textContent = "Дахин шалгах"; $("room-btn").classList.remove("pri");
+  $("room-next").classList.remove("hide"); $("room-next").classList.add("pri");
+}
+
+// ---------- capture mode: record the same sentence in each mode, listen, pick one ----------
 // Background level (quiet frames), speech level (loud frames), and any steady tone in the background.
 function analyse(s, rate) {
   const f = Math.max(1, Math.round(rate * 0.02)), lv = [];

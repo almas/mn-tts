@@ -96,7 +96,7 @@ Storage, per speaker in `REC_DATA/speakers/<id>/`: `wavs/<sentence>.wav`,
 `contact.json` (optional, never synced), `checks.jsonl`, `skips.jsonl`.
 `recorder/mnvoice-recorder.service` is a sandboxed systemd unit for it.
 
-### Noisy recordings on some phones (handled by the mic check step)
+### Noisy recordings on some phones (handled by the capture mode step)
 
 Recordings made on an Android phone (Chrome) play back with noise and sound odd, while other recording apps on
 the same phone record cleanly. What is known so far:
@@ -115,7 +115,8 @@ steady tone and a high noise floor. With `echoCancellation` on, Chrome uses the 
 microphone with the phone's own noise reduction). `noiseSuppression` and `autoGainControl` are only the browser's
 software processing on top. On the affected phone the raw mode was noisy and the other modes recorded cleanly.
 
-Fix: the recorder's mic check step (after the profile, before recording) has the volunteer read one sentence in each
+Fix: after the profile, the recorder goes one screen at a time: the private link to come back later, the room noise
+check (5 seconds of silence), then the capture mode step, which has the volunteer read one sentence in each
 capture mode (`raw`, `call`, `ns`, `all`), play them back, and tick the one that sounds clean; recording starts from
 there. Each take shows its background level, speech level, the gap between them and any steady tone. The choice is
 kept in the browser (`localStorage` `mnvoice_mic`), a link with `?mic=raw|call|ns|all` sets it too, and returning
