@@ -129,16 +129,15 @@ used only before a choice is made. The upload log line starts with `mode=...`.
 
 Level: the level screen between the two mic tests puts a gain node (`localStorage` `mnvoice_gain`, 0.2-4×) in
 front of the meter and the capture, so a weak microphone can be brought up to a usable level instead of being
-recorded too quiet. The meter is the post-gain signal, and live text shows the speech level (p90 of the meter
-frames), the background level and clipping, so the volunteer can settle the slider with the same sentence they
-are about to read. The gain is baked into the WAV, sent to the server as `gain` and undone before the noise gate,
-so raising a weak mic does not make the take look noisy. The room check always measures at gain 1, because
-`REC_ROOM_MAX_DB` is a fixed room limit.
+recorded too quiet. The volunteer reads the sentence, presses "Бичих"/"Сонсох" to hear back a sample recorded at
+the slider's setting, and settles the slider by ear — the screen makes no automatic verdict. The gain is baked
+into the WAV, sent to the server as `gain` and undone before the noise gate, so raising a weak mic does not make
+the take look noisy. The room check always measures at gain 1, because `REC_ROOM_MAX_DB` is a fixed room limit.
 
 A take stops by itself once it goes quiet, instead of waiting for the volunteer to press stop: after at least one
 frame above `SILENCE_DB` (-42 dBFS, which is above any room that passes the room check and below normal speech),
-1.5 s without such a frame ends the recording (`SILENCE_MS`, one constant for both mic test 2 takes and real
-recordings). If nothing is said at all for 4 s (`SILENCE_START_MS`), the take stops too.
+1.5 s without such a frame ends the recording (`SILENCE_MS`, the same rule for the level sample, mic test 2 takes
+and real recordings). If nothing is said at all for 4 s (`SILENCE_START_MS`), the take stops too.
 
 Noise is checked strictly because a noisy take is useless for TTS. The room check runs before every session (also for
 returning volunteers) and only lets the volunteer continue when the median 50 ms level of 5 s of silence is below

@@ -125,15 +125,13 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
        subtracts it from the noise gate, so boosting a weak mic does not make the take "noisy". -->
   <section id="s-gain" class="card hide">
     <h2>Микрофонны түвшин тохируулах</h2>
-    <p>Доорх өгүүлбэрийг <b>бичлэг шигээ уншиж</b>, гулсагууры хөдөлгөж ярианы түвшнийг зохийн түвшинд аваачна уу.
-      Тохируулсан түвшин харьцуулалт болон бичлэгт ашиглагдана.</p>
+    <p>Доорх өгүүлбэрийг уншиж, гулсуур тохируулгыг хөдөлгөж дууны түвшинг тохиромжтой түвшинд тохируулна уу.</p>
     <div class="sentence" id="g-text" lang="mn">Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.</div>
     <div class="meter"><i id="g-level"></i></div>
     <div class="row" style="align-items:center"><input type="range" id="g-slider" min="0.2" max="4" step="0.05" value="1" oninput="gainSet(this.value)"><span id="g-val" class="mut" style="flex:none;min-width:56px">1.00×</span></div>
+    <div class="row"><button class="small" id="g-rec" onclick="gainToggle()">● Бичих</button><button class="small play" id="g-play" disabled aria-label="Сонсох" onclick="play(gBlob, this)">▶ Сонсох</button></div>
     <p class="status" id="g-status"></p>
     <div class="row"><button class="pri" onclick="go('mic')">Үргэлжлүүлэх ▶</button></div>
-    <p class="mut">1-ээс дээш түвшин бүх зүйлийг (чимээг ч) нэмэгдүүлдэг — утасны микрофон сул тохиолдолд л ашиглаарай.
-      Хамгийн сайн дуу бол гулсагуураар биш, микрофонд ойртож тод уншсанаар гардаг.</p>
   </section>
 
   <!-- 6. mic test 2: mictest.html's comparison inside the wizard — each mode records the same
@@ -377,7 +375,7 @@ async function ensureAudio() { await openStream(micMode()); }
 // pauses inside a sentence (~0.8 s) but snappy enough at the end of one. If nothing is said at all for 4 s,
 // the take stops as well — the upload would only be rejected as too_quiet otherwise.
 const SILENCE_DB = -42, SILENCE_MS = 1500, SILENCE_START_MS = 4000;
-let gStats = null;
+let gBusy = false, gBlob = null;
 function meterLoop() {
   const buf = new Float32Array(S.analyser.fftSize);
   const tick = () => {
@@ -392,10 +390,6 @@ function meterLoop() {
         const cb = S.autoCb; S.autoCb = null; cb();
       }
     }
-    if (gStats && !$("s-gain").classList.contains("hide")) {
-      gStats.push(db); if (gStats.length > 240) gStats.shift();  // ~4 s of meter frames
-      if (now - (gStats.tUpd || 0) > 250) { gStats.tUpd = now; gainFeedback(); }
-    }
     requestAnimationFrame(tick);
   };
   tick();
@@ -408,24 +402,29 @@ function gainSet(v) {
   $("g-val").textContent = g.toFixed(2) + "×";
 }
 function renderGain() {
-  gStats = [];
   $("g-slider").value = micGainVal();
   $("g-val").textContent = micGainVal().toFixed(2) + "×";
-  $("g-status").className = "status"; $("g-status").textContent = "Хэдэн секунд уншиж үзээрэй…";
+  $("g-status").className = "status"; $("g-status").textContent = "";
+  $("g-play").disabled = !gBlob;
   ensureAudio().catch(() => { $("g-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; });
 }
-function gainFeedback() {
-  const arr = [...gStats].sort((a, b) => a - b);
-  if (arr.length < 60) return;
-  const q = f => arr[Math.min(arr.length - 1, Math.floor(f * arr.length))];
-  const speech = q(0.9), floor = q(0.1), peak = arr[arr.length - 1];
-  let cls, msg;
-  if (peak > -1) { cls = "bad"; msg = "Дуу тасарч байна — микрофоноос холдох эсвэл түвшнийг бууруулаарай."; }
-  else if (speech < -30) { cls = "warn"; msg = "Хэт сул байна — түвшин нэмэх эсвэл ойртох хэрэгтэй."; }
-  else if (speech > -10) { cls = "warn"; msg = "Арай чанга байна — түвшин бууруулах эсвэл арай зайлах хэрэгтэй."; }
-  else { cls = "ok"; msg = "Сайн байна — ярианы түвшин зохиндоо очлоо ✓"; }
-  $("g-status").className = "status " + cls;
-  $("g-status").innerHTML = msg + ` <span class="mut">(яриа ${speech.toFixed(0)} dB · арын чимээ ${floor.toFixed(0)} dB)</span>`;
+// level sample: record the sentence with the slider's gain and play it back — the volunteer
+// tunes by ear, no automatic verdict
+async function gainToggle() {
+  const b = $("g-rec");
+  if (gBusy) {
+    gBusy = false; S.autoCb = null; $("back-btn").disabled = false;
+    await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
+    S.rec = false;
+    gBlob = wavBlob(pickChannel(S.chunks), S.ctx.sampleRate);
+    b.textContent = "● Бичих"; $("g-play").disabled = false;
+    $("g-status").className = "status"; $("g-status").textContent = "▶ дарж сонсоорой. Сул сонсогдвол гулсагуур эсвэл зайгаа өөрчилж дахин бичнэ үү.";
+  } else {
+    try { await openStream(micMode()); } catch (e) { $("g-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; return; }
+    S.chunks = []; S.rec = true; S.autoCb = () => gainToggle(); S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
+    gBusy = true; b.textContent = "■ Зогсоох"; $("g-play").disabled = true; $("back-btn").disabled = true;
+    $("g-status").className = "status"; $("g-status").textContent = "Бичиж байна… Өгүүлбэрээ уншаад «Зогсоох» дарна уу (чимээгүй болоход автоматаар зогсоно).";
+  }
 }
 // chunks are [ch0, ch1, ...] per block: the channel with the best speech-to-background ratio, as plain blocks
 function pickChannel(chunks) {
