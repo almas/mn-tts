@@ -153,3 +153,20 @@ Storage, per speaker in `REC_DATA/speakers/<id>/`: `wavs/<sentence>.wav`,
 `metadata.csv` (`id|text as read`), `profile.json`, `consent.json`,
 `contact.json` (optional, never synced), `checks.jsonl`, `skips.jsonl`.
 `recorder/mnvoice-recorder.service` is a sandboxed systemd unit for it.
+
+### Open issue: noisy recordings on some phones
+
+Recordings made on an Android phone (Chrome) play back with noise and sound odd, while other recording apps on
+the same phone record cleanly. What is known so far:
+
+- The server keeps the audio as sent (16-bit PCM WAV, silence trimmed only), so the noise is in the capture.
+- The page's capture path (getUserMedia → AudioWorklet → WAV) is clean in desktop Chrome: a test tone fed as a
+  fake microphone comes back at 81 dB purity and silence stays at digital zero.
+- On the affected phone the track is mono, 48 kHz, with `noiseSuppression`, `echoCancellation` and
+  `autoGainControl` all off (the page asks for raw audio). The upload log line `upload <id> capture: ...`
+  shows this per recording. Keeping the clearest of several channels (`pickChannel`) did not help.
+- An earlier affected recording had weak 1–3 kHz speech, a strong tone near 1.6 kHz and a high noise floor.
+
+Next things to try: record with the browser's processing on (`noiseSuppression`/`autoGainControl`, as most apps
+do) and compare; compare with `MediaRecorder` output; add a small test page that records the same sentence under
+several constraint sets and plays them back side by side.
