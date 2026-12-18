@@ -46,7 +46,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .mine button{min-height:44px;padding:8px 12px;flex:none}.play{min-width:52px}
 .play.on{background:var(--pri);color:#fff}
 .auto{font-weight:400;font-size:15px;margin:12px 0 0}
-.mt{border-top:1px solid #9aa6b233;padding:12px 0}.mt b{display:block;margin-bottom:4px}.mt .chk{margin-top:8px}.mt-stats{font-size:14px;margin-top:6px}
+.mt{border-top:1px solid #9aa6b233;padding:12px 0}.mt b{display:block;margin-bottom:4px}.mt .chk{margin-top:8px}.mt-stats{font-size:14px;margin-top:6px;white-space:pre-line}
 .steps{display:flex;gap:6px;margin-bottom:6px}.steps i{flex:1;height:4px;border-radius:4px;background:#9aa6b244}.steps i.on{background:var(--pri)}
 </style>
 </head>
@@ -119,15 +119,19 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
       Тиймээс нам гүм газар сонгож өгөхийг хүсье. Баярлалаа! 🙏</p>
   </section>
 
-  <!-- 6. capture mode: the same sentence in each mode, then the volunteer picks one -->
+  <!-- 6. mic test 2: mictest.html's comparison inside the wizard — each mode records the same
+       sentence, listen back, pick one by radio, "Үргэлжлүүлэх" starts the real recording -->
   <section id="s-mic" class="card hide">
-    <h2>Микрофоны горим сонгох</h2>
-    <p>Утас бүрийн микрофон өөр өөрөөр ажилладаг. Доорх өгүүлбэрийг <b>горим бүрээр нэг удаа</b> уншиж бичээд, ▶ дарж сонсоорой.
-      Хамгийн тод, цэвэр сонсогдсон горимоо сонгоход бичлэг рүү шилжинэ.</p>
+    <h2>Микрофон шалгах — горимуудын харьцуулалт</h2>
+    <p>Утас бүрийн микрофон өөр өөрөөр ажилладаг. Доорх өгүүлбэрийг <b>горим бүрээр нэг удаа</b> уншиж бичээд, ▶ дарж
+      дарааллаар нь сонсоорой. Горим бүрт утас, арын зай, дууны чанараа однаа бүү өөрчл. Хамгийн тод, цэвэр
+      сонсогдсон горимынхаа <b>дугуйг</b> сонгоод «Үргэлжлүүлэх ▶» дарна уу.</p>
     <div class="sentence" id="mt-text" lang="mn">Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.</div>
+    <details><summary class="mut">Өгүүлбэр солих</summary><textarea id="mt-edit" rows="2"></textarea></details>
     <div class="meter"><i id="mic-level"></i></div>
     <div id="mt-modes"></div>
     <p class="status" id="mic-status"></p>
+    <div class="row"><button class="pri" id="mt-next" disabled onclick="mtContinue()">Үргэлжлүүлэх ▶</button></div>
     <p class="mut" id="mt-current"></p>
   </section>
 
@@ -396,20 +400,23 @@ async function roomCheck() {
   $("room-next").classList.toggle("hide", !pass); $("room-next").classList.toggle("pri", pass);
 }
 
-// ---------- capture mode: record the same sentence in each mode, listen, pick one ----------
-// Background level (quiet frames), speech level (loud frames), and any steady tone in the background.
+// ---------- mic test 2: the same sentence in each capture mode, listen back, pick one by radio ----------
+// static/mictest.html's comparison inside the wizard: the 4 capture modes, plus the browser's own
+// MediaRecorder path as a reference row (the recorder cannot use it). mictest.html has per-row
+// Save (download) and Use buttons; here the pick is a radio and one "Үргэлжлүүлэх ▶" button starts recording.
+// Background level (quiet frames), speech level (loud frames), steady background tone, peak — same numbers as mictest.html.
 function analyse(s, rate) {
   const f = Math.max(1, Math.round(rate * 0.02)), lv = [];
-  let clip = 0;
+  let peak = 0, clip = 0;
   for (let i = 0; i < s.length; i += f) {
     let e = 0; const end = Math.min(s.length, i + f);
-    for (let k = i; k < end; k++) { e += s[k] * s[k]; if (Math.abs(s[k]) > 0.99) clip++; }
+    for (let k = i; k < end; k++) { const a = Math.abs(s[k]); e += a * a; if (a > peak) peak = a; if (a > 0.99) clip++; }
     lv.push({ i, db: 10 * Math.log10(e / (end - i) + 1e-12) });
   }
   if (!lv.length) return { cls: "bad", text: "Бичлэг хоосон байна." };
   const sorted = lv.map(x => x.db).sort((a, b) => a - b), p = q => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
   const noise = p(0.1), speech = p(0.95), gap = speech - noise;
-  let tone = 0;  // Goertzel over the quietest frames, 300 Hz - 4 kHz
+  let tone = null;  // Goertzel over the quietest frames, 300 Hz - 4 kHz
   const quiet = lv.filter(x => x.db <= p(0.2)).slice(0, 40);
   if (quiet.length) {
     const pw = hz => { let t = 0; const w = 2 * Math.cos(2 * Math.PI * hz / rate);
@@ -417,56 +424,102 @@ function analyse(s, rate) {
       return t; };
     const bins = []; for (let hz = 300; hz <= 4000; hz += 50) bins.push({ hz, v: pw(hz) });
     const med = bins.map(x => x.v).sort((a, b) => a - b)[bins.length >> 1] + 1e-20, top = bins.reduce((a, b) => b.v > a.v ? b : a);
-    if (10 * Math.log10(top.v / med) > 12) tone = top.hz;
+    const over = 10 * Math.log10(top.v / med);
+    if (over > 12) tone = `${top.hz} Гц, дэвсгэрийн бусад хэсгээс ${over.toFixed(0)} dB давсан`;
   }
   const cls = gap >= 35 && !tone && !clip ? "ok" : gap >= 25 ? "warn" : "bad";
   const word = { ok: "Сайн", warn: "Дунд зэрэг", bad: "Муу" }[cls];
   return { cls, text: `${word}: арын чимээ ${noise.toFixed(0)} dB · яриа ${speech.toFixed(0)} dB · зөрүү ${gap.toFixed(0)} dB` +
-    (tone ? ` · арын дэвсгэрт тогтмол дуу (${tone} Гц)` : "") + (clip ? " · хэт чанга, дуу тасарсан" : "") };
+    (clip ? ` · ${clip} хэсэг хэт чанга, дуу тасарсан` : "") +
+    `\nТогтмол дуу: ${tone || "алга"}` +
+    `\n${rate} Гц · оргил ${(20 * Math.log10(peak + 1e-9)).toFixed(1)} dB` };
 }
-let mtBusy = null;
+let mtBusy = null, mrRec = null, mtEditBound = false;
 const MT_REC = "● Бичих", MT_STOP = "■ Зогсоох", MT_AGAIN = "● Дахин бичих";
+const MT_REF = { id: "mr", name: "MediaRecorder — браузерайн стандарт тохиргоо (ихэнх апп шиг)", usable: false };
 function renderMicTest() {
-  $("mt-current").textContent = hasMicChoice() ? "Одоо сонгосон: " + MIC_NAMES[micMode()] : "";
+  const chosen = hasMicChoice() ? micMode() : null;
+  $("mt-current").textContent = chosen ? "Энэ утас дээрх бичлэгийн горим: " + MIC_NAMES[chosen] : "";
+  $("mt-next").disabled = !chosen;
+  if (!mtEditBound) {
+    mtEditBound = true;
+    $("mt-edit").value = $("mt-text").textContent;
+    $("mt-edit").addEventListener("input", e => { $("mt-text").textContent = e.target.value; });
+  }
   const box = $("mt-modes"); if (box.childElementCount) return;
-  for (const id of Object.keys(MIC_MODES)) {
+  for (const m of Object.keys(MIC_MODES).map(id => ({ id, name: MIC_NAMES[id], usable: true })).concat([MT_REF])) {
     const row = document.createElement("div"); row.className = "mt";
     row.innerHTML = `<b></b><div class="row"><button class="small mt-rec"></button><button class="small play" disabled aria-label="Сонсох">▶</button></div>
-      <div class="mut mt-stats"></div><label class="chk"><input type="checkbox" disabled> Энэ горимыг сонгох</label>`;
-    row.querySelector("b").textContent = MIC_NAMES[id];
-    const recB = row.querySelector(".mt-rec"), playB = row.querySelector(".play"), out = row.querySelector(".mt-stats"), chk = row.querySelector("input");
-    recB.textContent = MT_REC; chk.dataset.mode = id;
+      <div class="mut mt-stats"></div>` + (m.usable ? `<label class="chk"><input type="radio" name="mt-mode" disabled> Энэ горимыг сонгох</label>` : "");
+    row.querySelector("b").textContent = m.name;
+    const recB = row.querySelector(".mt-rec"), playB = row.querySelector(".play"), out = row.querySelector(".mt-stats"), rad = row.querySelector("input");
+    recB.textContent = MT_REC;
+    if (rad && m.id === chosen) { rad.disabled = false; rad.checked = true; }
     recB.onclick = async () => {
-      if (mtBusy && mtBusy !== id) return;
+      if (mtBusy && mtBusy !== m.id) return;
       if (!mtBusy) {
         stopPlay();
-        try { await openStream(id); } catch (e) { $("mic-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; return; }
-        S.chunks = []; S.rec = true; mtBusy = id; recB.textContent = MT_STOP;
-        document.querySelectorAll(".mt-rec").forEach(b => b.disabled = b !== recB);
+        if (m.usable) {
+          try { await openStream(m.id); } catch (e) { $("mic-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; return; }
+          S.chunks = []; S.rec = true;
+        } else {
+          // reference row: the browser's own recording path, its own stream, no constraints
+          if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
+          if (S.src) { S.src.disconnect(); S.src = null; }
+          try {
+            await initAudio();  // ctx is needed later to decode the result for analysis
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const parts = [], mr = new MediaRecorder(stream);
+            mr.ondataavailable = e => e.data.size && parts.push(e.data);
+            const done = new Promise(ok => { mr.onstop = ok; });
+            mr.start();
+            mrRec = { stream, mr, parts, done };
+          } catch (e) { $("mic-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; return; }
+        }
+        mtBusy = m.id; recB.textContent = MT_STOP;
+        document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = b !== recB; });
         $("mic-status").className = "status"; $("mic-status").textContent = "Бичиж байна… Өгүүлбэрээ уншаад «Зогсоох» дарна уу.";
       } else {
         recB.disabled = true;
         await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
-        S.rec = false; mtBusy = null;
-        const blocks = pickChannel(S.chunks), rate = S.ctx.sampleRate;
-        const all = new Float32Array(blocks.reduce((n, b) => n + b.length, 0)); let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
-        row.blob = wavBlob(blocks, rate);
-        const a = analyse(all, rate); out.className = "mt-stats " + a.cls; out.textContent = a.text;
-        document.querySelectorAll(".mt-rec").forEach(b => b.disabled = false);
-        recB.textContent = MT_AGAIN; playB.disabled = false; chk.disabled = false;
-        $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимоо сонгоорой.";
+        mtBusy = null;
+        if (m.usable) {
+          S.rec = false;
+          const blocks = pickChannel(S.chunks), rate = S.ctx.sampleRate;
+          const all = new Float32Array(blocks.reduce((n, b) => n + b.length, 0));
+          let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
+          row.blob = wavBlob(blocks, rate);
+          const a = analyse(all, rate); out.className = "mt-stats " + a.cls; out.textContent = a.text;
+        } else {
+          const r0 = mrRec; mrRec = null;
+          r0.mr.stop(); await r0.done; r0.stream.getTracks().forEach(t => t.stop());
+          row.blob = new Blob(r0.parts, { type: r0.mr.mimeType || "audio/webm" });
+          try {
+            const buf = await S.ctx.decodeAudioData(await row.blob.arrayBuffer());
+            const a = analyse(buf.getChannelData(0), buf.sampleRate);
+            out.className = "mt-stats " + a.cls; out.textContent = a.text;
+          } catch (e) { out.className = "mt-stats mut"; out.textContent = "Бичлэгийг шинжилж чадсангүй. ▶ дарж сонсоорой."; }
+        }
+        document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = false; });
+        recB.textContent = MT_AGAIN; playB.disabled = false;
+        if (rad) rad.disabled = false;
+        $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимынхаа дугуйг сонгоорой.";
       }
     };
     playB.onclick = () => row.blob && play(row.blob, playB);
-    chk.onchange = () => {
-      if (!chk.checked) return;
-      document.querySelectorAll("#mt-modes input").forEach(c => { if (c !== chk) c.checked = false; });
-      localStorage.setItem("mnvoice_mic", id);
-      $("mic-status").className = "status ok"; $("mic-status").textContent = `«${MIC_NAMES[id]}» сонгогдлоо ✓ Бичлэг рүү шилжиж байна…`;
-      setTimeout(() => go("record"), 900);
+    if (rad) rad.onchange = () => {
+      if (!rad.checked) return;
+      localStorage.setItem("mnvoice_mic", m.id);
+      $("mt-current").textContent = "Энэ утас дээрх бичлэгийн горим: " + MIC_NAMES[m.id];
+      $("mt-next").disabled = false;
+      $("mic-status").className = "status ok"; $("mic-status").textContent = `«${MIC_NAMES[m.id]}» сонгогдлоо ✓ Одоо «Үргэлжлүүлэх ▶» дарж бичлэг эхлүүлээрэй.`;
     };
     box.append(row);
   }
+}
+function mtContinue() {
+  if (mtBusy) return;  // a comparison take is still running: its stream must be released first
+  go("record");        // startRecordScreen -> ensureAudio opens the mic again in the picked mode
 }
 
 // ---------- recording loop ----------

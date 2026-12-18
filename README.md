@@ -77,7 +77,8 @@ trained on voices that are free for any use.
   checked for length, clipping, loudness and noise, and optionally re-transcribed
   by the STT service from [mn-stt](https://github.com/almas/mn-stt) (`REC_STT_URL`) so misread sentences are caught at once.
 - `recorder/static/index.html`: the wizard. Screens are intro, CC0 consent (18+),
-  profile, mic check, then read and record. Audio is captured as lossless 16-bit WAV
+  profile, the resume link, mic test 1 (room noise), mic test 2 (capture modes), then read and record.
+  Audio is captured as lossless 16-bit WAV
   in the browser. Keyboard: Space records, arrow keys move.
 - `recording/script.tsv`: 4,834 sentences from Common Voice (CC0), ordered so
   the first ~600 cover all common sound units, plus 40 loanword/number sentences.
@@ -96,7 +97,7 @@ Storage, per speaker in `REC_DATA/speakers/<id>/`: `wavs/<sentence>.wav`,
 `contact.json` (optional, never synced), `checks.jsonl`, `skips.jsonl`.
 `recorder/mnvoice-recorder.service` is a sandboxed systemd unit for it.
 
-### Noisy recordings on some phones (handled by the capture mode step)
+### Noisy recordings on some phones (handled by the mic test steps)
 
 Recordings made on an Android phone (Chrome) play back with noise and sound odd, while other recording apps on
 the same phone record cleanly. What is known so far:
@@ -115,13 +116,15 @@ steady tone and a high noise floor. With `echoCancellation` on, Chrome uses the 
 microphone with the phone's own noise reduction). `noiseSuppression` and `autoGainControl` are only the browser's
 software processing on top. On the affected phone the raw mode was noisy and the other modes recorded cleanly.
 
-Fix: after the profile, the recorder goes one screen at a time: the private link to come back later, the room noise
-check (5 seconds of silence), then the capture mode step, which has the volunteer read one sentence in each
-capture mode (`raw`, `call`, `ns`, `all`), play them back, and tick the one that sounds clean; recording starts from
-there. Each take shows its background level, speech level, the gap between them and any steady tone. The choice is
-kept in the browser (`localStorage` `mnvoice_mic`), a link with `?mic=raw|call|ns|all` sets it too, and returning
-volunteers go through the capture mode step again each time they continue. `MIC_DEFAULT` (`call`) is used only before a choice is made.
-The upload log line starts with `mode=...`.
+Fix: after the profile, the recorder goes one screen at a time: the private link to come back later, mic test 1
+(the room noise check, 5 seconds of silence), then mic test 2, where the volunteer reads one sentence in each
+capture mode (`raw`, `call`, `ns`, `all`), plays them back one after another and picks the cleanest by radio;
+"Үргэлжлүүлэх ▶" starts the recording with that mode. The comparison also has a reference row recorded through
+the browser's `MediaRecorder` with default settings, for listening only (the recorder cannot use it).
+Each take shows its background level, speech level, the gap between them, any steady tone and the peak level.
+The choice is kept in the browser (`localStorage` `mnvoice_mic`), a link with `?mic=raw|call|ns|all` sets it too,
+and returning volunteers go through both mic test steps again each time they continue. `MIC_DEFAULT` (`call`) is
+used only before a choice is made. The upload log line starts with `mode=...`.
 
 Noise is checked strictly because a noisy take is useless for TTS. The room check runs before every session (also for
 returning volunteers) and only lets the volunteer continue when the median 50 ms level of 5 s of silence is below
