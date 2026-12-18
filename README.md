@@ -7,7 +7,7 @@ Part of a set of small Mongolian voice tools:
 
 - **mn-tts** (this repo): text to speech and the volunteer voice recorder
 - [mn-stt](https://github.com/almas/mn-stt): speech recognition (the recorder's upload check and the TTS round-trip test use it)
-- [mn-voice-ocr](https://github.com/almas/mn-voice-ocr): traditional-script OCR (the original repo these were split from, with the full shared history)
+- [mn-ocr](https://github.com/almas/mn-ocr): traditional-script OCR (the original repo these were split from, formerly mn-voice-ocr, with the full shared history)
 
 | What it does | Engine | Measured |
 |---|---|---|
@@ -41,7 +41,7 @@ into sentences. English words are read through CMUdict mapped to Cyrillic
 0.4/0.5, 15.3% → 11.6%). The VITS weights are fine-tuned on Common Voice 24 (CC0,
 23 speakers, ~25 h): round-trip CER over 4 voices × 60 sentences is 16.1%
 (round 1, 3 voices: 20.7%; base model: ~41%). The weights are a
-[GitHub release](https://github.com/almas/mn-voice-ocr/releases/tag/tts-vits-round2)
+[GitHub release](https://github.com/almas/mn-ocr/releases/tag/tts-vits-round2)
 (Apache-2.0, as a derivative of the base model), downloaded by `scripts/setup.sh`
 to `models/vits_round2_best.pth`; `MN_TTS_VITS_CKPT` selects another checkpoint.
 
