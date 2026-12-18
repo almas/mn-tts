@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Microphone test — capture modes</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1b1f24;--mut:#5f6b7a;--pri:#1f4e79;--ok:#1e7a3c;--warn:#a15c00;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#121417;--card:#1c1f24;--ink:#e9edf1;--mut:#9aa6b2;--pri:#6fa8dc;--ok:#5cc27e;--warn:#f0a83a;--bad:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:680px;margin:0 auto;padding:16px}h1{font-size:22px;margin:4px 0 8px}
+.card{background:var(--card);border-radius:14px;padding:14px 16px;margin:10px 0;box-shadow:0 1px 3px #0002}
+.mut{color:var(--mut);font-size:14px}.sentence{font-size:22px;font-weight:500;margin:6px 0}
+textarea{font:inherit;width:100%;padding:10px;border-radius:10px;border:1px solid #9aa6b266;background:var(--card);color:var(--ink)}
+button{font:inherit;border:0;border-radius:10px;padding:10px 14px;cursor:pointer;background:#e3e8ee;color:#1b1f24;min-height:44px}
+button.pri{background:var(--pri);color:#fff}button.rec{background:var(--bad);color:#fff}button:disabled{opacity:.45}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.stats{font-family:ui-monospace,Menlo,monospace;font-size:13px;white-space:pre-wrap;margin-top:6px}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Микрофон шалгах — capture modes</h1>
+  <p class="mut">Read the same sentence once in every mode, then play them back one after another and pick the cleanest.
+  Use the same phone, room and distance each time. Recordings stay on this phone; nothing is uploaded.</p>
+  <div class="card">
+    <div class="sentence" id="text" lang="mn">Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.</div>
+    <details><summary class="mut">Change the sentence</summary><textarea id="edit" rows="2"></textarea></details>
+  </div>
+  <div id="modes"></div>
+  <p class="mut" id="foot"></p>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+// Must match MIC_MODES in index.html.
+const MODES = [
+  { id: "raw",  name: "Raw (current recorder)", c: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
+  { id: "call", name: "Call mic (echo cancellation on)", c: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } },
+  { id: "ns",   name: "Browser noise suppression on", c: { echoCancellation: false, noiseSuppression: true, autoGainControl: false } },
+  { id: "all",  name: "All processing on", c: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+  { id: "mr",   name: "MediaRecorder, browser defaults (like most apps)", c: null },
+];
+const WORKLET = `class C extends AudioWorkletProcessor{process(i){const c=i[0];if(c&&c[0])this.port.postMessage(c[0].slice(0));return true}}registerProcessor('cap1',C)`;
+let ctx = null, cur = null, playing = null;
+$("edit").value = $("text").textContent;
+$("edit").addEventListener("input", e => $("text").textContent = e.target.value);
+
+async function audioCtx() {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" })));
+  }
+  if (ctx.state === "suspended") await ctx.resume();
+  return ctx;
+}
+async function start(m, row) {
+  const ac = await audioCtx();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: m.c ? { channelCount: 1, ...m.c } : true });
+  const st = stream.getAudioTracks()[0].getSettings?.() || {};
+  const r = { m, row, stream, settings: `track ${st.channelCount ?? "?"}ch ${st.sampleRate ?? "?"}Hz ec=${st.echoCancellation} ns=${st.noiseSuppression} agc=${st.autoGainControl}` };
+  if (m.c) {
+    r.blocks = [];
+    r.src = ac.createMediaStreamSource(stream);
+    r.node = new AudioWorkletNode(ac, "cap1");
+    r.node.port.onmessage = e => r.blocks.push(e.data);
+    r.mute = ac.createGain(); r.mute.gain.value = 0;
+    r.src.connect(r.node); r.node.connect(r.mute); r.mute.connect(ac.destination);
+  } else {
+    r.parts = []; r.rec = new MediaRecorder(stream);
+    r.rec.ondataavailable = e => e.data.size && r.parts.push(e.data);
+    r.done = new Promise(ok => r.rec.onstop = ok);
+    r.rec.start();
+  }
+  return r;
+}
+async function stop(r) {
+  await new Promise(ok => setTimeout(ok, 250));  // keep the tail of the last word
+  let samples, rate, blob;
+  if (r.node) {
+    r.src.disconnect(); r.node.disconnect(); r.mute.disconnect();
+    const n = r.blocks.reduce((a, b) => a + b.length, 0); samples = new Float32Array(n);
+    let o = 0; for (const b of r.blocks) { samples.set(b, o); o += b.length; }
+    rate = ctx.sampleRate; blob = wavBlob(samples, rate);
+  } else {
+    r.rec.stop(); await r.done;
+    blob = new Blob(r.parts, { type: r.rec.mimeType });
+    try { const buf = await ctx.decodeAudioData(await blob.arrayBuffer()); samples = buf.getChannelData(0); rate = buf.sampleRate; }
+    catch (e) { samples = null; }
+  }
+  r.stream.getTracks().forEach(t => t.stop());
+  return { blob, samples, rate };
+}
+function wavBlob(s, rate) {
+  const b = new DataView(new ArrayBuffer(44 + s.length * 2));
+  const w = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); b.setUint32(4, 36 + s.length * 2, true); w(8, "WAVEfmt "); b.setUint32(16, 16, true); b.setUint16(20, 1, true);
+  b.setUint16(22, 1, true); b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true); b.setUint16(32, 2, true);
+  b.setUint16(34, 16, true); w(36, "data"); b.setUint32(40, s.length * 2, true);
+  for (let i = 0; i < s.length; i++) b.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, s[i])) * 0x7fff), true);
+  return new Blob([b], { type: "audio/wav" });
+}
+// Level of the quiet parts (background), level of the speech, and the strongest steady tone in the background.
+function analyse(s, rate) {
+  if (!s || !s.length) return "could not analyse this recording";
+  const f = Math.max(1, Math.round(rate * 0.02)), lv = [];
+  let peak = 0, clip = 0;
+  for (let i = 0; i < s.length; i += f) {
+    let e = 0; const end = Math.min(s.length, i + f);
+    for (let k = i; k < end; k++) { const a = Math.abs(s[k]); e += a * a; if (a > peak) peak = a; if (a > 0.99) clip++; }
+    lv.push({ i, db: 10 * Math.log10(e / (end - i) + 1e-12) });
+  }
+  const sorted = lv.map(x => x.db).sort((a, b) => a - b), p = q => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+  const noise = p(0.1), speech = p(0.95), snr = speech - noise;
+  // tone search (300 Hz – 4 kHz, 50 Hz steps) over the quietest frames, by Goertzel
+  const quiet = lv.filter(x => x.db <= p(0.2)).slice(0, 40);
+  let tone = null;
+  if (quiet.length) {
+    const pw = hz => { let t = 0; const w = 2 * Math.cos(2 * Math.PI * hz / rate);
+      for (const q of quiet) { let a = 0, b = 0; for (let k = q.i; k < Math.min(s.length, q.i + f); k++) { const c = s[k] + w * a - b; b = a; a = c; } t += a * a + b * b - w * a * b; }
+      return t; };
+    const bins = []; for (let hz = 300; hz <= 4000; hz += 50) bins.push({ hz, v: pw(hz) });
+    const med = bins.map(x => x.v).sort((a, b) => a - b)[bins.length >> 1] + 1e-20;
+    const top = bins.reduce((a, b) => b.v > a.v ? b : a);
+    const over = 10 * Math.log10(top.v / med);
+    if (over > 12) tone = `${top.hz} Hz, ${over.toFixed(0)} dB above the rest of the background`;
+  }
+  const cls = snr >= 35 ? "ok" : snr >= 25 ? "warn" : "bad";
+  return { cls, text: `background ${noise.toFixed(0)} dB · speech ${speech.toFixed(0)} dB · gap ${snr.toFixed(0)} dB` +
+    (clip ? ` · ${clip} clipped samples` : "") + `\nsteady tone in background: ${tone || "none"}\n${rate} Hz, peak ${(20 * Math.log10(peak + 1e-9)).toFixed(1)} dB` };
+}
+function play(blob, btn) {
+  const same = playing && playing.btn === btn;
+  if (playing) { playing.a.pause(); URL.revokeObjectURL(playing.url); playing.btn.textContent = "▶ Play"; playing = null; }
+  if (same) return;
+  const url = URL.createObjectURL(blob), a = new Audio(url);
+  playing = { a, url, btn }; btn.textContent = "⏸ Stop";
+  a.onended = () => { if (playing && playing.a === a) { playing = null; btn.textContent = "▶ Play"; } };
+  a.play();
+}
+for (const m of MODES) {
+  const row = document.createElement("div"); row.className = "card";
+  row.innerHTML = `<b></b><div class="row"><button class="rec">● Record</button><button class="play" disabled>▶ Play</button>
+    <button class="dl" disabled>⬇ Save</button>${m.c ? '<button class="use pri" disabled>Use in recorder</button>' : ""}</div>
+    <div class="stats mut"></div>`;
+  row.querySelector("b").textContent = m.name;
+  const recB = row.querySelector(".rec"), playB = row.querySelector(".play"), dlB = row.querySelector(".dl"), useB = row.querySelector(".use"), out = row.querySelector(".stats");
+  recB.onclick = async () => {
+    if (cur && cur.row !== row) return;
+    if (!cur) {
+      if (playing) play(null, playing.btn);
+      try { cur = await start(m, row); } catch (e) { out.textContent = "Microphone error: " + e.message; return; }
+      recB.textContent = "■ Stop"; out.textContent = "Recording… " + cur.settings;
+      document.querySelectorAll(".rec").forEach(b => b.disabled = b !== recB);
+    } else {
+      const r = cur; cur = null; recB.disabled = true;
+      const res = await stop(r);
+      document.querySelectorAll(".rec").forEach(b => b.disabled = false);
+      recB.textContent = "● Record again";
+      const a = analyse(res.samples, res.rate);
+      out.className = "stats " + (a.cls || "mut"); out.textContent = (a.text || a) + "\n" + r.settings;
+      row.blob = res.blob; playB.disabled = dlB.disabled = false; if (useB) useB.disabled = false;
+    }
+  };
+  playB.onclick = () => row.blob && play(row.blob, playB);
+  dlB.onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(row.blob);
+    a.download = `mictest-${m.id}.${row.blob.type.includes("wav") ? "wav" : row.blob.type.includes("ogg") ? "ogg" : "webm"}`; a.click(); };
+  if (useB) useB.onclick = () => { localStorage.setItem("mnvoice_mic", m.id);
+    $("foot").innerHTML = ""; $("foot").append(`The recorder on this phone now uses “${m.name}”. `);
+    const back = document.createElement("a"); back.href = "../"; back.textContent = "Back to the recorder"; $("foot").append(back); };
+  $("modes").append(row);
+}
+const saved = localStorage.getItem("mnvoice_mic");
+$("foot").textContent = "The recorder on this phone currently uses: " + (MODES.find(m => m.id === saved)?.name || "Raw (current recorder)");
+</script>
+</body>
+</html>

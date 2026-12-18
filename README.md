@@ -116,9 +116,18 @@ the same phone record cleanly. What is known so far:
   shows this per recording. Keeping the clearest of several channels (`pickChannel`) did not help.
 - An earlier affected recording had weak 1–3 kHz speech, a strong tone near 1.6 kHz and a high noise floor.
 
-Next things to try: record with the browser's processing on (`noiseSuppression`/`autoGainControl`, as most apps
-do) and compare; compare with `MediaRecorder` output; add a small test page that records the same sentence under
-several constraint sets and plays them back side by side.
+Most likely cause (not yet confirmed on the phone): with `echoCancellation` off, Chrome on Android asks the phone
+for its "voice recognition" microphone input. On some phones that input is an unprocessed or far-from-the-mouth
+microphone, which fits weak 1–3 kHz speech, a steady tone and a high noise floor. With `echoCancellation` on, Chrome
+uses the call path instead (the mouth microphone with the phone's own noise reduction), which is what most recording
+apps sound like. `noiseSuppression` and `autoGainControl` are only the browser's software processing on top.
+
+To compare on an affected phone, open `static/mictest.html` (for example `/voice/static/mictest.html`), read the same
+sentence in each mode (raw, call mic, browser noise suppression, all processing on, and `MediaRecorder` with browser
+defaults), and play them back. Each recording shows its background level, speech level, the gap between them and any
+steady tone in the background; recordings stay on the phone. "Use in recorder" stores that mode for the recorder on
+the phone, and a link with `?mic=raw|call|ns|all` sets it too. The upload log line now starts with `mode=...`. Once one
+mode is clearly cleaner, set `MIC_DEFAULT` in `static/index.html` to it.
 
 ## Licenses — read before using commercially
 

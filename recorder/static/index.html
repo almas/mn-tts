@@ -261,9 +261,28 @@ function showWelcomeBack() {  // returning volunteer: big, well-separated "conti
 // Every channel is kept: phones often give a stereo track from two microphones, and channel 0 can be the
 // noise-reference mic away from the mouth (muffled, noisy). pickChannel() keeps the clearest one.
 const WORKLET = `class C extends AudioWorkletProcessor{process(i){const c=i[0];if(c&&c[0])this.port.postMessage(c.map(a=>a.slice(0)));return true}}registerProcessor('cap',C)`;
+// Capture modes. On Android, Chrome picks the microphone path from echoCancellation: off asks the phone for its
+// "voice recognition" input, which on some phones is an unprocessed or far-from-the-mouth mic (noisy, thin speech);
+// on gives the call path (the mouth mic with the phone's own noise reduction). noiseSuppression and autoGainControl
+// are the browser's software processing. static/mictest.html records the same sentence in each mode side by side and
+// stores the chosen one; ?mic=<mode> in the link sets it too.
+const MIC_MODES = {
+  raw:  { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  call: { echoCancellation: true,  noiseSuppression: false, autoGainControl: false },
+  ns:   { echoCancellation: false, noiseSuppression: true,  autoGainControl: false },
+  all:  { echoCancellation: true,  noiseSuppression: true,  autoGainControl: true },
+};
+const MIC_DEFAULT = "raw";  // change once mictest.html shows which mode is clean on the affected phones
+function micMode() {
+  const q = new URLSearchParams(location.search).get("mic");
+  if (MIC_MODES[q]) localStorage.setItem("mnvoice_mic", q);
+  const m = localStorage.getItem("mnvoice_mic");
+  return MIC_MODES[m] ? m : MIC_DEFAULT;
+}
 async function ensureAudio() {
   if (S.ctx) { if (S.ctx.state === "suspended") await S.ctx.resume(); return; }
-  S.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  S.micMode = micMode();
+  S.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, ...MIC_MODES[S.micMode] } });
   S.ctx = new (window.AudioContext || window.webkitAudioContext)();
   S.src = S.ctx.createMediaStreamSource(S.stream);
   S.analyser = S.ctx.createAnalyser(); S.analyser.fftSize = 1024; S.src.connect(S.analyser);
@@ -378,7 +397,7 @@ async function upload(force) {
   fd.append("token", S.token); fd.append("sentence_id", S.cur.id); fd.append("text", S.lastText);
   fd.append("force", force ? "1" : "0"); fd.append("file", S.lastBlob, S.cur.id + ".wav");
   const st = S.stream?.getAudioTracks()[0]?.getSettings?.() || {}; // for diagnosing devices (no ids)
-  fd.append("capture", `${S.capture || ""} track ${st.channelCount ?? "?"}ch ${st.sampleRate ?? "?"}Hz ns=${st.noiseSuppression} ec=${st.echoCancellation} agc=${st.autoGainControl}`);
+  fd.append("capture", `mode=${S.micMode} ${S.capture || ""} track ${st.channelCount ?? "?"}ch ${st.sampleRate ?? "?"}Hz ns=${st.noiseSuppression} ec=${st.echoCancellation} agc=${st.autoGainControl}`);
   try {
     const r = await api("api/upload", { method: "POST", body: fd });
     $("r-after").classList.remove("hide");
