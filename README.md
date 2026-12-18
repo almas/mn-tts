@@ -117,14 +117,16 @@ microphone with the phone's own noise reduction). `noiseSuppression` and `autoGa
 software processing on top. On the affected phone the raw mode was noisy and the other modes recorded cleanly.
 
 Fix: after the profile, the recorder goes one screen at a time: the private link to come back later, mic test 1
-(the room noise check, 5 seconds of silence), the level screen, then mic test 2, where the volunteer reads one
-sentence in each capture mode (`raw`, `call`, `ns`, `all`), plays them back one after another and picks the
-cleanest by radio; "Үргэлжлүүлэх ▶" starts the recording with that mode. The comparison also has a reference row
-recorded through the browser's `MediaRecorder` with default settings, for listening only (the recorder cannot use
-it). Each take shows its background level, speech level, the gap between them, any steady tone and the peak level.
-The choice is kept in the browser (`localStorage` `mnvoice_mic`), a link with `?mic=raw|call|ns|all` sets it too,
-and returning volunteers go through both mic test steps again each time they continue. `MIC_DEFAULT` (`call`) is
-used only before a choice is made. The upload log line starts with `mode=...`.
+(the room noise check, 5 seconds of silence), then mic test 2, where the volunteer reads one
+sentence in each capture mode (`raw`, `call`, `ns`, `all`, `mr`), plays them back one after another and picks the
+cleanest by radio; "Үргэлжлүүлэх ▶" starts the recording with that mode. `mr` (Горим 5) asks for no constraints
+at all — the phone's default audio chain, the way most apps record — but it is still captured through the same
+lossless pipeline, so the upload stays an uncompressed WAV. Each take shows its background level, speech level,
+the gap between them, any steady tone and the peak level.
+The choice is kept in the browser (`localStorage` `mnvoice_mic`), a link with `?mic=raw|call|ns|all|mr` sets it
+too, and returning volunteers go through both mic test steps again each time they continue. `MIC_DEFAULT`
+(`call`) is used only before a choice is made. The upload log line starts with `mode=...`.
+On the room/mic/record screens a fixed bar at the top always shows the level meter and the sentence being read.
 
 Level: the capture gain (`localStorage` `mnvoice_gain`, 0.2-4×, a WebAudio gain node in front of the capture) is
 computed automatically — a manual level screen was tried and did not work on real phones, so it was dropped. The
@@ -137,6 +139,12 @@ A take stops by itself once it goes quiet, instead of waiting for the volunteer 
 frame above `SILENCE_DB` (-42 dBFS, which is above any room that passes the room check and below normal speech),
 1.5 s without such a frame ends the recording (`SILENCE_MS`, the same rule for mic test 2 takes and real
 recordings). If nothing is said at all for 4 s (`SILENCE_START_MS`), the take stops too.
+
+Two checkboxes on the record screen drive the hands-free loop: "Хадгалсны дараа шууд дараагийн өгүүлбэр рүү
+шилжих" advances after a saved take, and "Автоматаар бичиж эхлэх" starts the next take by itself after a
+preparation delay of 2-15 s (number field, default 4; `localStorage` `mnvoice_autorec`, `mnvoice_autorec_n`).
+It is armed only for sentences that are not recorded yet, and any manual press, navigation or unchecking
+cancels the countdown.
 
 Noise is checked strictly because a noisy take is useless for TTS. The room check runs before every session (also for
 returning volunteers) and only lets the volunteer continue when the median 50 ms level of 5 s of silence is below
