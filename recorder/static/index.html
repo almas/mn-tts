@@ -115,11 +115,14 @@ body.float-on main{padding-top:92px}
     <div class="row" style="margin-top:14px"><button class="pri" onclick="go('room')">Үргэлжлүүлэх ▶</button></div>
   </section>
 
-  <!-- 5. room noise check -->
+  <!-- 5. room noise check: 5 s of silence measured by the server, then one calibration sentence
+       whose level fixes the capture gain for every later take and recording -->
   <section id="s-room" class="card hide">
     <h2>Микрофон шалгах</h2>
-    <p>«Шалгах» дарж <b>5 секунд чимээгүй</b> байгаарай. Өрөөний дуу чимээг хэмжинэ.</p>
+    <p>«Шалгах» дарж <b>5 секунд чимээгүй</b> байгаарай. Өрөөний дуу чимээг хэмжиж дууссаны дараа нэг
+      туршилтын өгүүлбэр уншина уу — тэр үеийн дууны түвшин бүх бичлэгт нэгэрт тохируулагдана.</p>
     <div class="meter"><i id="room-level"></i></div>
+    <div class="sentence hide" id="room-say" lang="mn"></div>
     <p class="status" id="room-status"></p>
     <div class="row"><button class="pri" id="room-btn" onclick="roomCheck()">Шалгах</button><button id="room-next" class="hide" onclick="go('mic')">Үргэлжлүүлэх ▶</button></div>
     <p class="mut" style="margin-top:16px">Таны цаг гаргаж хийсэн бичлэг бидэнд маш үнэтэй. Арын чимээ (зурагт, хөгжим, хүмүүсийн яриа,
@@ -225,7 +228,8 @@ function go(name, at) {
   updateFloatMeter();
 }
 // on the measuring screens a fixed bar at the top carries the level meter and the sentence being
-// read (room has none) — always visible, so scrolling never loses the level or the text
+// read (on the room screen, the calibration sentence once it starts) — always visible, so scrolling
+// never loses the level or the text
 function updateFloatMeter() {
   const show = curScreen === "room" || curScreen === "mic" || curScreen === "record";
   $("float-meter").classList.toggle("hide", !show);
@@ -233,7 +237,8 @@ function updateFloatMeter() {
   syncFloatText();
 }
 function syncFloatText() {
-  const src = curScreen === "mic" ? $("mt-text") : curScreen === "record" ? $("r-text") : null;
+  const say = curScreen === "room" && !$("room-say").classList.contains("hide") ? $("room-say") : null;
+  const src = curScreen === "mic" ? $("mt-text") : curScreen === "record" ? $("r-text") : say;
   $("f-text").textContent = src ? src.textContent : "";
   $("f-text").classList.toggle("hide", !src);
 }
@@ -428,12 +433,13 @@ function meterLoop() {
   };
   tick();
 }
-// auto capture gain: the level screen experiment failed on real phones, so the wizard computes it.
-// Each mic test 2 take brings the speech (p95 of its frame levels) to AUTO_TARGET_DB; the room noise
-// floor measured raw in the room check caps how much we may add, so a boosted weak mic never pushes
-// the recorded floor past AUTO_NOISE_CAP_DB, and the peak cap keeps a hot mic below AUTO_PEAK_DB so
-// the take does not come back as clipping. The upload sends this gain and the server subtracts it
-// before the noise gate. 0.2..4× matches the range the server accepts.
+// capture gain: set once by the room check's calibration sentence; every later take (mic test 2, the
+// real recordings) records at this fixed level — per-take automatic adjusting was tried and rejected
+// on real phones. The calibration sentence's speech (p95 of its raw frame levels) is brought to
+// AUTO_TARGET_DB; the room noise floor measured raw caps how much we may add, so a boosted weak mic
+// never pushes the recorded floor past AUTO_NOISE_CAP_DB, and the take's peak keeps a hot mic below
+// AUTO_PEAK_DB so takes do not come back clipping. The upload sends this gain and the server
+// subtracts it before the noise gate. 0.2..4× matches the range the server accepts.
 const AUTO_TARGET_DB = -18, AUTO_NOISE_CAP_DB = -45, AUTO_PEAK_DB = -2;
 function autoGain(a) {
   let g = Math.pow(10, (AUTO_TARGET_DB - a.speech) / 20);
@@ -469,35 +475,74 @@ function wavBlob(chunks, rate) {
   let o = 44; for (const c of chunks) for (const v of c) { b.setInt16(o, Math.max(-1, Math.min(1, v)) * 0x7fff, true); o += 2; }
   return new Blob([b], { type: "audio/wav" });
 }
-// ---------- room check: 5 seconds of silence, measured by the server ----------
-// the room must pass every time before recording: a noisy room makes the recordings useless
+// ---------- room check: 5 seconds of silence measured by the server, then one calibration sentence ----------
+// the room must pass every time before recording: a noisy room makes the recordings useless.
+// when it passes, one sentence is read and its raw level sets the capture gain once; every later
+// take (mic test 2, the real recordings) uses that fixed gain — level is then the volunteer's own
+// job (distance, voice), per-take automatic adjusting was tried and rejected on real phones
+const ROOM_SAY = "Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.";
+let roomStage = 0, roomMsgHtml = "";  // 1 = silence running, 2 = calibration sentence running
 function resetRoom() {
+  roomStage = 0;
   $("room-status").textContent = ""; $("room-next").classList.add("hide");
+  $("room-say").classList.add("hide"); syncFloatText();
   $("room-btn").textContent = "Шалгах"; $("room-btn").classList.add("pri");
 }
 async function roomCheck() {
+  if (roomStage === 2) return roomSayStop();  // the button stops the calibration take
   $("room-next").classList.add("hide");
   try { await ensureAudio(); } catch (e) { return $("room-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; }
-  const gPrev = S.gain.gain.value; S.gain.gain.value = 1;  // the room limit is calibrated at gain 1
+  const gPrev = S.gain.gain.value; S.gain.gain.value = 1;  // the room limit and the calibration sentence are measured at gain 1
   $("back-btn").disabled = true;
   $("room-btn").disabled = true; $("room-status").textContent = "Чимээгүй байгаарай… 5";
+  roomStage = 1;
   let n = 5; const t = setInterval(() => { n--; if (n > 0) $("room-status").textContent = "Чимээгүй байгаарай… " + n; }, 1000);
   S.chunks = []; S.rec = true; await new Promise(r => setTimeout(r, 5000)); S.rec = false; clearInterval(t);
-  S.gain.gain.value = gPrev; $("back-btn").disabled = false;
+  roomStage = 0;
   const fd = new FormData(); fd.append("file", wavBlob(pickChannel(S.chunks), S.ctx.sampleRate), "mic.wav");
   let pass = false;
   try {
     const r = await api("api/miccheck", { method: "POST", body: fd });
     pass = r.pass ?? r.verdict !== "noisy";  // older servers send no "pass"
-    if (typeof r.noise_db === "number") S.roomFloorDb = r.noise_db;  // raw floor, caps the auto gain later
+    if (typeof r.noise_db === "number") S.roomFloorDb = r.noise_db;  // raw floor, caps the calibrated gain
     const msg = { quiet_room: ["ok", "Маш сайн — нам гүм орчин ✓"], ok: ["ok", "Болно ✓"],
       noisy: ["bad", "Орчинд дуу чимээ их байна. Илүү нам гүм газар очоод «Дахин шалгах» дарна уу."] }[r.verdict] || ["bad", r.verdict];
     const lim = r.limit_db != null ? `, ${r.limit_db.toFixed(0)} dB-ээс бага байх ёстой` : "";
-    $("room-status").innerHTML = `<span class="${msg[0]}">${msg[1]}</span> <span class="mut">(${r.noise_db.toFixed(0)} dB${lim})</span>`;
-  } catch (e) { $("room-status").textContent = "Алдаа: " + e.message; }
-  $("room-btn").disabled = false; $("room-btn").textContent = "Дахин шалгах";
-  $("room-btn").classList.toggle("pri", !pass);
-  $("room-next").classList.toggle("hide", !pass); $("room-next").classList.toggle("pri", pass);
+    roomMsgHtml = `<span class="${msg[0]}">${msg[1]}</span> <span class="mut">(${r.noise_db.toFixed(0)} dB${lim})</span>`;
+  } catch (e) { roomMsgHtml = "Алдаа: " + e.message; }
+  if (pass) return roomSayStart();
+  S.gain.gain.value = gPrev;
+  $("back-btn").disabled = false;
+  $("room-status").innerHTML = roomMsgHtml;
+  $("room-btn").disabled = false; $("room-btn").textContent = "Дахин шалгах"; $("room-btn").classList.add("pri");
+}
+function roomSayStart() {
+  roomStage = 2;
+  $("room-say").textContent = ROOM_SAY; $("room-say").classList.remove("hide"); syncFloatText();
+  $("room-status").innerHTML = roomMsgHtml + " Одоо доорх өгүүлбэрээ <b>чанга, тод</b> уншаарай — дууны түвшин үүгээр нэгэрт тохируулагдана.";
+  $("room-btn").textContent = "■ Зогсоох";
+  S.chunks = []; S.rec = true; S.autoCb = roomSayStop; S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
+}
+async function roomSayStop() {
+  if (roomStage !== 2) return;
+  roomStage = 0; S.autoCb = null;
+  $("room-btn").disabled = true;
+  await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
+  S.rec = false;
+  const blocks = pickChannel(S.chunks), rate = S.ctx.sampleRate;
+  const all = new Float32Array(blocks.reduce((n, b) => n + b.length, 0));
+  let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
+  const a = analyse(all, rate);
+  let g;
+  if (a.speech != null) g = autoGain(a);
+  else { g = 1; S.gain.gain.value = 1; localStorage.setItem("mnvoice_gain", "1"); }
+  $("room-say").classList.add("hide"); syncFloatText();
+  $("back-btn").disabled = false;
+  $("room-status").innerHTML = roomMsgHtml + (a.speech != null
+    ? ` <span class="mut">Дууны түвшин автоматаар ${g.toFixed(1)}× болж тогтоогдлоо — дараагийн бүх бичлэг энэ түвшнээр бичигдэнэ.</span>`
+    : ` <span class="mut">Уншилт бүртгэгдсэнгүй, түвшин 1× хэвээр байна.</span>`);
+  $("room-btn").disabled = false; $("room-btn").textContent = "Дахин шалгах"; $("room-btn").classList.add("pri");
+  $("room-next").classList.remove("hide"); $("room-next").classList.add("pri");
 }
 
 // ---------- mic test 2: the same sentence in each capture mode, listen back, pick one by radio ----------
@@ -565,12 +610,10 @@ function renderMicTest() {
       let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
       row.blob = wavBlob(blocks, rate);
       const a = analyse(all, rate); out.className = "mt-stats " + a.cls; out.textContent = a.text;
-      const g = a.speech != null ? autoGain(a) : null;  // next takes and the real recording use this level
       document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = false; b.classList.remove("on"); });
       recB.textContent = MT_AGAIN; playB.disabled = false; $("back-btn").disabled = false;
       rad.disabled = false;
-      $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимынхаа дугуйг сонгоорой." +
-        (g ? ` Дууны түвшин автоматаар ${g.toFixed(1)}× болгон тохирууллаа.` : "");
+      $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимынхаа дугуйг сонгоорой.";
     };
     recB.onclick = async () => {
       if (mtBusy && mtBusy !== id) return;
@@ -643,7 +686,7 @@ async function toggleRec() {
     await upload(false);
   }
 }
-async function upload(force, fixed) {
+async function upload(force) {
   $("r-status").className = "status"; $("r-status").textContent = "Шалгаж байна…"; $("r-btn").disabled = true;
   const fd = new FormData();
   fd.append("token", S.token); fd.append("sentence_id", S.cur.id); fd.append("text", S.lastText);
@@ -663,23 +706,6 @@ async function upload(force, fixed) {
       if (S.lastBlob) play(S.lastBlob, $("r-play"));  // listen to the take right away
       if ($("r-auto").checked) armAutoNext(warn.length ? 2200 : 1200);
       else $("r-next").classList.remove("hide"); // stay: listen first, then go on
-    } else if (!fixed && r.issues.length === 1 && r.issues[0] === "clipping") {
-      // too loud: lower the take and the remembered capture gain, then send it again by itself —
-      // a hot mic would otherwise make the volunteer fail over and over
-      try {
-        const g0 = micGainVal(), g = Math.min(4, Math.max(0.2, g0 * Math.min(1, 0.8 / r.peak)));
-        const buf = await S.ctx.decodeAudioData(await S.lastBlob.arrayBuffer()), s = buf.getChannelData(0);
-        const out = new Float32Array(s.length);
-        for (let i = 0; i < s.length; i++) out[i] = s[i] * (g / g0);
-        S.lastBlob = wavBlob([out], buf.sampleRate);
-        S.gain.gain.value = g; localStorage.setItem("mnvoice_gain", String(g));
-        $("r-status").textContent = "Дуу хэт чанга байсан тул түвшинг автоматаар буулгаж дахин илгээлээ…";
-        await upload(force, true);
-        return;  // the retry reports the result itself
-      } catch (e) { /* could not lower it here: fall through to the message below */ }
-      $("r-status").className = "status bad";
-      $("r-status").textContent = warn.join(" · ") + " — дахин бичнэ үү.";
-      $("r-force").classList.remove("hide");
     } else {
       $("r-status").className = "status bad";
       if (r.issues.includes("noisy")) {  // noisy takes are never saved, so no "save anyway"

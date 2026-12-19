@@ -77,7 +77,8 @@ trained on voices that are free for any use.
   checked for length, clipping, loudness and noise, and optionally re-transcribed
   by the STT service from [mn-stt](https://github.com/almas/mn-stt) (`REC_STT_URL`) so misread sentences are caught at once.
 - `recorder/static/index.html`: the wizard. Screens are intro, CC0 consent (18+),
-  profile, the resume link, mic test 1 (room noise), mic test 2 (capture modes), then read and record.
+  profile, the resume link, mic test 1 (room noise + one-sentence level calibration),
+  mic test 2 (capture modes), then read and record.
   Audio is captured as lossless 16-bit WAV
   in the browser. Keyboard: Space records, arrow keys move.
 - `recording/script.tsv`: 4,834 sentences from Common Voice (CC0), ordered so
@@ -117,7 +118,8 @@ microphone with the phone's own noise reduction). `noiseSuppression` and `autoGa
 software processing on top. On the affected phone the raw mode was noisy and the other modes recorded cleanly.
 
 Fix: after the profile, the recorder goes one screen at a time: the private link to come back later, mic test 1
-(the room noise check, 5 seconds of silence), then mic test 2, where the volunteer reads one
+(the room noise check, 5 seconds of silence, then one calibration sentence whose level is fixed for the whole
+session), then mic test 2, where the volunteer reads one
 sentence in each capture mode (`raw`, `call`, `ns`, `all`, `mr`), plays them back one after another and picks the
 cleanest by radio; "Үргэлжлүүлэх ▶" starts the recording with that mode. `mr` (Горим 5) asks for no constraints
 at all — the phone's default audio chain, the way most apps record — but it is still captured through the same
@@ -129,14 +131,13 @@ too, and returning volunteers go through both mic test steps again each time the
 On the room/mic/record screens a fixed bar at the top always shows the level meter and the sentence being read.
 
 Level: the capture gain (`localStorage` `mnvoice_gain`, 0.2-4×, a WebAudio gain node in front of the capture) is
-computed automatically — a manual level screen was tried and did not work on real phones, so it was dropped. The
-room check measures the noise floor raw (gain 1) and sends it back; every mic test 2 take then sets the gain so
-its measured speech level (p95 of frame levels) lands at `AUTO_TARGET_DB` (-18 dBFS), capped so the boosted room
-floor stays at or below `AUTO_NOISE_CAP_DB` (-45 dBFS). The gain is baked into the WAV, sent to the server as
-`gain` and undone before the noise gate, so raising a weak mic does not make the take look noisy.
-The gain is also capped by the take's measured peak (`AUTO_PEAK_DB`, -2 dBFS); if an upload is still
-rejected as clipping, the page lowers the take's level and the remembered gain together and re-sends
-it by itself, so a hot mic does not make the volunteer fail over and over.
+set once, in the room check: after the 5 s of silence the volunteer reads one calibration sentence, and the gain
+that brings its speech (p95 of frame levels, raw) to `AUTO_TARGET_DB` (-18 dBFS) is used, capped so the boosted
+room floor stays at or below `AUTO_NOISE_CAP_DB` (-45 dBFS) and the predicted peak below `AUTO_PEAK_DB`
+(-2 dBFS). Every later take — mic test 2 and the real recordings — uses that same fixed gain and nothing touches
+the level mid-session; a manual level screen and per-take automatic adjusting were both tried and rejected on
+real phones, so being too loud/quiet is corrected by the volunteer (distance, voice). The gain is baked into the
+WAV, sent to the server as `gain` and undone before the noise gate.
 
 A take stops by itself once it goes quiet, instead of waiting for the volunteer to press stop: after at least one
 frame above `SILENCE_DB` (-42 dBFS, which is above any room that passes the room check and below normal speech),
