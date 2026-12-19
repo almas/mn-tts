@@ -57,7 +57,7 @@ python tts/export_onnx.py --out models/tts-web   # model.onnx, model.int8.onnx (
 - **Quality:** the round-trip CER of the int8 model is 16.0%, against 15.1% for fp32.
 - **Speed:** blog pages cannot be cross-origin isolated, so WASM runs single-threaded. The engine therefore runs 2–3 workers in parallel, one per sentence. The real-time factor on a busy server CPU is 0.67 with 3 workers, against 1.4 with 1 worker.
 - **API:** `toggle(button, () => text)` plays, pauses and resumes. The first call downloads the model (about 55 MB with the runtime) behind a progress popup, then keeps it in Cache Storage. `textOf(el)` skips code, formulas and traditional script.
-- **Serving:** the recorder serves `dist/` under `/tts/` (env `REC_TTS_DIR`, versioned folders such as `v1/`). It sends CORS headers for `*.blogmn.net`, gzipped copies, and immutable cache headers. blogmn.net loads it from `https://www.blogmn.net/voice/tts/v1/mntts.js`.
+- **Serving:** the recorder serves `dist/` under `/tts/` (env `REC_TTS_DIR`, versioned folders such as `v1/`, and mn-stt's browser bundle as `stt/`). It sends CORS headers for `*.blogmn.net` and gzipped copies; engines and models are immutable, the loaders (`mntts.js`, `stt/mnstt.js`) and pages are `no-cache`. blogmn.net loads it from `https://www.blogmn.net/voice/tts/v1/mntts.js`.
 
 
 ## Server-side TTS (`recorder/tts_cpu.py`)
