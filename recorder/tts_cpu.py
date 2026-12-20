@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 for p in (HERE / "tts", HERE.parent / "tts"):  # deployed next to it, or in the repo
     if (p / "textnorm.py").exists():
         sys.path.insert(0, str(p))
-from textnorm import normalize, split_sentences
+from textnorm import normalize, short_sentences, split_sentences
 
 PACE, GAP, PEAK = 0.75, 0.25, 0.9  # keep in step with engine.js
 MODEL = os.environ.get("TTS_MODEL", str(HERE.parent / "models/tts-web/model.int8.onnx"))
@@ -94,7 +94,7 @@ def synth(sentence: str, s=None) -> np.ndarray:
 def pieces(text: str, s=None):
     """16-bit PCM, sentence by sentence (each followed by its gap)."""
     gap = np.zeros(int(SR * GAP), np.float32)
-    for sentence in split_sentences(normalize(text)):
+    for sentence in split_sentences(short_sentences(normalize(text))):
         w = synth(sentence, s)
         if len(w):
             peak = float(np.abs(w).max())

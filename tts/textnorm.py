@@ -114,7 +114,7 @@ _NUM_SUFFIX = re.compile(r"(\d+)-(р|дугаар|дүгээр|ын|ийн|ни�
 
 
 def normalize(text: str) -> str:
-    t = text.replace(" ", " ").replace("ё", "е") if False else text.replace(" ", " ")
+    t = re.sub(r"\r\n?", "\n", text.replace(" ", " "))
     t = re.sub(r"[“”„«»]", '"', t)
     t = english_to_cyrillic(t)  # English words -> Mongolian Cyrillic pronunciation
     # time 10:30 цагт -> арван цаг гучин минутад
@@ -175,7 +175,43 @@ def normalize(text: str) -> str:
     t = re.sub(r"[A-Za-z]+", lambda m: _latin_to_cyr(m[0]), t)
     t = t.replace("&", " ба ").replace("+", " нэмэх ").replace("=", " тэнцүү ")
     t = re.sub(r"[^\w\s.,!?;:\-—()\"'…]", " ", t)
-    return re.sub(r"\s+", " ", t).strip()
+    # Keep line breaks: poems and `<br>` lines are read separately instead of merging into one long sentence.
+    t = re.sub(r"[^\S\n]+", " ", t)
+    return re.sub(r"\n+", "\n", t).strip()
+
+
+def _last_break(r: list[str], marks: str, min_pos: int = 40) -> int:
+    for i in range(len(r) - 1, min_pos - 1, -1):
+        if r[i] in marks and (marks == " " or i + 1 >= len(r) or r[i + 1] == " "):
+            return i
+    return -1
+
+
+def _end_sentence(p: str) -> str:
+    p = p.rstrip(",;: ")
+    if not p or p[-1] in ".!?…":
+        return p
+    return p + "."
+
+
+def short_sentences(text: str, max_chars: int = 220) -> str:
+    """Cut every line longer than max_chars (the voice squeezes very long sentences) and close each
+    piece with a sentence stop. Same as shortSentences in mn-text.js and blogmn.net tts.go."""
+    out: list[str] = []
+    for line in text.split("\n"):
+        r = list(line.strip())
+        while len(r) > max_chars:
+            cut = _last_break(r[:max_chars], ".!?…")
+            if cut < 0:
+                cut = _last_break(r[:max_chars], ",;:")
+            if cut < 0:
+                cut = _last_break(r[:max_chars], " ")
+            if cut < 0:
+                cut = max_chars - 1
+            out.append(_end_sentence("".join(r[:cut + 1]).strip()))
+            r = list("".join(r[cut + 1:]).strip())
+        out.append(_end_sentence("".join(r)))
+    return "\n".join(out)
 
 
 def split_sentences(text: str, max_chars: int = 1000) -> list[str]:

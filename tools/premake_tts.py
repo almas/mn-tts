@@ -27,10 +27,17 @@ ort.preload_dlls()
 ort.set_default_logger_severity(3)
 import tts_cpu as T  # noqa: E402
 
-T.sess = ort.InferenceSession(os.environ["TTS_MODEL"], providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
-API = "https://www.blogmn.net/api/v2"
+_opts = ort.SessionOptions()
+if int(os.environ.get("TTS_THREADS", "0")):
+    _opts.intra_op_num_threads = int(os.environ["TTS_THREADS"])
+T.sess = ort.InferenceSession(os.environ["TTS_MODEL"], sess_options=_opts,
+                              providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+API = os.environ.get("PREMAKE_API", "https://www.blogmn.net/api/v2")
 UA = "blogmn-tts-premake/1"
 MIN_LETTERS = 300
+ALL = "--all" in sys.argv  # regenerate every stored post, including short or mostly Latin ones
+if ALL:
+    MIN_LETTERS = 0
 
 
 def get(url: str) -> bytes:
@@ -72,13 +79,15 @@ def page_text(html: bytes) -> str | None:  # = listen.ts: the title first, unles
 def wanted(text: str) -> bool:
     cyr = len(re.findall(r"[А-Яа-яӨөҮүЁё]", text))
     lat = len(re.findall(r"[A-Za-z]", text))
+    if ALL:
+        return cyr + lat > 0
     return cyr >= MIN_LETTERS and cyr >= 0.7 * (cyr + lat)
 
 
 def render(text: str) -> np.ndarray:  # = tts_cpu.render, as float samples
     gap = np.zeros(int(T.SR * T.GAP), np.float32)
     parts = []
-    for s in T.split_sentences(T.normalize(text)):
+    for s in T.split_sentences(T.short_sentences(T.normalize(text))):
         w = T.synth(s)
         if len(w):
             peak = float(np.abs(w).max())
