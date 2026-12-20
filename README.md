@@ -67,6 +67,16 @@ reads with the same browser model on CPU (same pace, tempo and gaps as `engine.j
 `recorder/mnvoice-ttsd.service` runs it as a low-priority systemd unit.
 `tools/premake_tts.py` and `tools/mascot_voices.py` use it to make stored recordings ahead of time.
 
+The blog asks for the sound as it is made (`POST /synth?stream=1`): it arrives in HTTP/1.1 chunks,
+closed by the empty chunk that says all of it arrived, so a stream that broke in the middle is an
+error on the blog's side and never becomes a half recording. Such a request may carry
+`{"save": url}` — an address that job may post its finished recording to. Every streamed rendering
+is spooled to disk as it goes; if the blog's side of the stream breaks (its ffmpeg died, it
+restarted, its reader hung up before the audio was usable), the rest of the sentences are made
+anyway and the complete WAV is sent there, so a post gets its recording without a browser waiting
+for one. Only hosts listed in `TTS_SAVE_HOSTS` (default `blogmn.net,www.blogmn.net`) are posted to;
+the address carries a token the blog gave for that job only.
+
 ## Volunteer voice recorder (`recorder/`)
 
 A phone-first web wizard for collecting CC0 voice recordings, so the TTS can be
