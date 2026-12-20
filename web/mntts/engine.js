@@ -385,7 +385,9 @@ class StreamPlayer {
   setRate() {} // applies from the next piece (the voice gets a little higher or lower until the recording is ready)
 }
 
-/** Plays a finished recording: the server's file, or one just prepared on this device. */
+/** Plays a finished recording: the server's file, or one just prepared on this device. A recording the server
+ *  is still making plays through this too (its address grows as it is made), so a phone keeps reading it with
+ *  the screen locked; when that stream drops the player waits and goes on from the same place. */
 class FilePlayer {
   constructor(onState) { this.onState = onState; this.state = "loading"; this.audio = new Audio(); this.audio.preload = "auto"; }
   unlock() { // inside the click, so that phones let it play later; an empty element would keep an error
@@ -399,16 +401,27 @@ class FilePlayer {
     this.audio.src = this.src = this.url || src;
     this.base = 0; // a live recording started from a later point (seek): the seconds before it
     this.live = typeof src === "string" && /\/tts\/live\?/.test(src);
-    this.audio.onended = () => this.stop();
-    this.audio.onwaiting = () => { this.waiting = true; }; this.audio.onplaying = () => { this.waiting = false; };
-    this.audio.preservesPitch = true; this.audio.playbackRate = this.audio.defaultPlaybackRate = rate();
-    this.audio.onerror = () => { if (this.state !== "stopped") { this.stop(); this.failed?.(); } };
-    await this.audio.play();
+    const a = this.audio;
+    // a live stream that ends or breaks is not the end of the reading: the sound is still being made
+    a.onended = () => { if (this.live) this.recover("end"); else this.stop(); };
+    a.onerror = () => { if (this.live) this.recover("error"); else if (this.state !== "stopped") { this.stop(); this.failed?.(); } };
+    a.onwaiting = () => { this.waiting = true; }; a.onplaying = () => { this.waiting = false; };
+    a.onloadedmetadata = () => {
+      if (!isFinite(a.duration)) return; // a recording still being made has no length
+      if (this.at != null) { a.currentTime = Math.min(this.at, Math.max(0, a.duration - 0.1)); this.at = null; this.base = 0; }
+      this.live = this.live && this.base > 0; // the live address answered with the finished file: a whole recording
+    };
+    a.preservesPitch = true; a.playbackRate = a.defaultPlaybackRate = rate();
+    this.watch();
+    await a.play();
     if (this.state !== "stopped") this.set("playing");
   }
   set(s) { this.state = s; this.onState?.(s); }
   pause() { if (this.state === "playing") { this.audio.pause(); this.set("paused"); } }
-  resume() { if (this.state === "paused") { this.audio.play(); this.set("playing"); } }
+  resume() {
+    if (this.state === "paused") { this.audio.play(); this.set("playing"); }
+    else if (this.state === "waiting") this.kick?.(); // the reader asked: look for the sound again right now
+  }
   setRate(r) { this.audio.playbackRate = this.audio.defaultPlaybackRate = r; }
   // where the reading is and how long it is (seconds of the recording); approx: the length is a guess
   progress() {
@@ -426,10 +439,94 @@ class FilePlayer {
     const go = (t) => { this.base = t; a.src = this.src + "&at=" + Math.round(t * 4000); if (this.state === "playing") a.play().catch(() => {}); };
     fetch(this.src + "&made=1").then(r => r.json()).then(m => go(m.done ? Math.min(t, m.sec) : Math.min(t, Math.max(0, m.sec - 2))), () => go(t));
   }
+  /** A recording the server is still making: its stream can drop (the phone's network went away, a proxy cut
+   *  the connection, the voice service paused). That does not end the reading: the player waits, asks how far
+   *  the recording got and starts again from where the reader had heard it. Only when there is nothing left to
+   *  listen to does it stop, and it never starts the post over from its beginning. */
+  async recover(why) {
+    if (this.state === "stopped" || this.back || !this.live) return;
+    this.back = true;
+    try {
+      const a = this.audio;
+      this.set("waiting"); // the player stays, its button still works, the fab says "бэлдэж байна"
+      let lastSec = -1;
+      const t0 = Date.now();
+      for (let n = 0; n < 60 && Date.now() - t0 < 30 * 60 * 1000; n++) {
+        if (this.state === "stopped") return;
+        await new Promise((r) => { const t = setTimeout(r, Math.min(8000, 1000 << Math.min(n, 3))); this.kick = () => { clearTimeout(t); r(); }; });
+        if (this.state === "stopped") return;
+        // the byte offset is an estimate (the MP3 is 32 kbit/s): take up a little of what was already heard
+        const t = Math.max(0, this.base + (a.currentTime || 0) - 1.5);
+        let m = null;
+        try {
+          const r = await fetch(this.src + "&made=1", { cache: "no-store" });
+          if (r.ok) m = await r.json();
+          else if ((r.status === 404 || r.status === 410) && this.remake) m = { url: await this.remake(() => this.state === "stopped") };
+        } catch { /* the way to the server is still out: wait and ask again */ }
+        if (this.state === "stopped") return;
+        if (m) {
+          if (m.url === null) return this.giveUp(); // nothing is being made, and a new one would not start
+          if (typeof m.url === "string") { this.src = m.url; this.live = /\/tts\/live\?/.test(m.url); } // finished, or begun again
+          else {
+            const sec = +m.sec || 0;
+            this.est = Math.max(this.est || 0, sec); // the seek bar's end is nearer the truth now
+            if (m.done && t >= sec - 0.5) return this.stop(); // heard to the end: the reading is over
+            if (sec > lastSec + 0.5) n = -1; // more of it is being made: waiting for that is not a failure
+            lastSec = sec;
+          }
+        }
+        this.again(t);
+        if (await this.goesOn(5000)) { this.set("playing"); return; }
+      }
+      return this.giveUp();
+    } finally { this.back = false; this.kick = null; }
+  }
+  // play again from t seconds of the recording: the live address is asked for that byte, a whole file seeks
+  again(t) {
+    const a = this.audio;
+    a.pause();
+    if (this.live) { this.base = t; a.src = this.src + "&at=" + Math.round(t * 4000); }
+    else { this.base = 0; this.at = t; a.src = this.src; } // loadedmetadata seeks once the length is known
+    a.play().catch(() => {});
+    this.waiting = false;
+  }
+  // did the sound really start again (its clock moved) within ms?
+  goesOn(ms) {
+    const a = this.audio, from = this.base + (a.currentTime || 0), t0 = Date.now();
+    return new Promise((done) => {
+      const poll = () => {
+        if (this.state === "stopped") return done(false);
+        if (this.base + (a.currentTime || 0) > from + 0.05) return done(true);
+        if (Date.now() - t0 > ms) return done(false);
+        setTimeout(poll, 250);
+      };
+      poll();
+    });
+  }
+  // a dropped stream says nothing at all sometimes: if nothing was heard for half a minute, look into it
+  watch() {
+    if (this.timer) clearInterval(this.timer);
+    let last = -1, quiet = 0;
+    this.timer = setInterval(() => {
+      if (this.state === "stopped") { clearInterval(this.timer); this.timer = 0; return; }
+      if (!this.live || this.back || this.state === "paused") { last = -1; quiet = 0; return; }
+      const pos = this.base + (this.audio.currentTime || 0);
+      quiet = pos > last + 0.4 ? 0 : quiet + 1;
+      last = pos;
+      if (quiet >= 15) this.recover("quiet");
+    }, 2000);
+  }
+  giveUp() {
+    if (this.state === "stopped") return;
+    this.stop();
+    alert("Уучлаарай, дууны холбоо тасарч, үргэлжлүүлж чадсангүй. Дахин «Сонсох» дарна уу.");
+  }
   stop() {
     if (this.state === "stopped") return;
     this.set("stopped"); this.audio.pause(); this.audio.removeAttribute("src"); this.audio.load();
     if (this.url) URL.revokeObjectURL(this.url);
+    if (this.timer) { clearInterval(this.timer); this.timer = 0; }
+    this.kick?.(); // let the waiting loop notice it went away
   }
 }
 
@@ -589,7 +686,8 @@ function place(x, y) { // keep it on screen
   return [x, y];
 }
 function settings(state) {
-  const on = state === "playing" || state === "paused";
+  // "waiting" is a live recording whose stream dropped: the player stays where it is, the reader can still stop it
+  const on = state === "playing" || state === "paused" || state === "waiting";
   if (!on) { bar?.remove(); bar = null; document.querySelector(".mntts-set")?.remove(); return; }
   if (!document.getElementById("mntts-bar-css")) {
     const s = document.createElement("style"); s.id = "mntts-bar-css"; s.textContent = BAR_CSS; document.head.append(s);
@@ -624,8 +722,9 @@ function settings(state) {
   }
   bar.dataset.tts = state;
   const pp = bar.querySelector(".pp");
-  pp.innerHTML = state === "playing" ? IC.pause : IC.play; pp.title = pp.ariaLabel = state === "playing" ? "Түр зогсоох" : "Үргэлжлүүлэх";
-  bar.querySelector(".who span").textContent = state === "playing" ? "Уншиж байна" : "Түр зогссон";
+  pp.innerHTML = state === "playing" ? IC.pause : IC.play;
+  pp.title = pp.ariaLabel = state === "playing" ? "Түр зогсоох" : state === "waiting" ? "Одоо дахин оролдох" : "Үргэлжлүүлэх";
+  bar.querySelector(".who span").textContent = state === "playing" ? "Уншиж байна" : state === "waiting" ? "Холбоо тасарлаа" : "Түр зогссон";
   bar.querySelector(".spd span").textContent = rate() + "×";
 }
 // the seek line: where the reading is; slide it to read from anywhere
@@ -644,7 +743,7 @@ function line(b) {
       sk.value = String(Math.round((p.pos / p.dur) * 1000));
       t0.textContent = clock(p.pos); t1.textContent = (p.approx ? "≈" : "") + clock(p.dur);
     }
-    const who = b.querySelector(".who span"), w = current?.waiting && current.state === "playing" ? "Бэлдэж байна…" : current?.state === "paused" ? "Түр зогссон" : "Уншиж байна";
+    const who = b.querySelector(".who span"), w = current?.state === "waiting" ? "Холбоо тасарч, дахин залгаж байна…" : current?.waiting && current.state === "playing" ? "Бэлдэж байна…" : current?.state === "paused" ? "Түр зогссон" : "Уншиж байна";
     if (who.textContent !== w) who.textContent = w;
     setTimeout(tick, 250);
   };
@@ -684,8 +783,8 @@ const players = new WeakMap();
 let current = null; // one voice at a time
 /** Stop whatever is being read (e.g. when the page changes). */
 export function stopAll() { current?.stop(); current = null; }
-const LABEL = { idle: "Сонсох", loading: "Бэлдэж байна…", playing: "Түр зогсоох", paused: "Үргэлжлүүлэх" };
-const ICON = { idle: "🔊", loading: "⏳", playing: "⏸", paused: "▶" };
+const LABEL = { idle: "Сонсох", loading: "Бэлдэж байна…", playing: "Түр зогсоох", paused: "Үргэлжлүүлэх", waiting: "Бэлдэж байна…" };
+const ICON = { idle: "🔊", loading: "⏳", playing: "⏸", paused: "▶", waiting: "⏳" };
 function show(btn, state) {
   btn.dataset.tts = state;
   if (players.get(btn) === current || state === "idle") settings(current && current.state !== "stopped" ? state : "idle");
@@ -732,6 +831,7 @@ export async function toggle(btn, getText, opts = {}) {
   if (p && p.state === "playing") return p.pause();
   if (p && p.state === "paused") return p.resume();
   if (p && p.state === "loading") return;
+  if (p && p.state === "waiting") return p.resume(); // a live recording whose stream dropped: look again now
   stopAll();
   const onState = s => { show(btn, s === "stopped" ? "idle" : s); session(s); };
   const set = pl => { players.set(btn, pl); current = pl; show(btn, "loading"); return pl; };
@@ -740,6 +840,7 @@ export async function toggle(btn, getText, opts = {}) {
       const fp = set(new FilePlayer(onState));
       fp.unlock(); // inside the click: the phone then lets it play once the file is ready
       try { const t = (typeof getText === "function" ? getText() : getText) || ""; fp.est = (t.match(/\p{L}/gu) || []).length / 13 + (t.match(/[.!?…\n]+/g) || []).length * GAP; } catch {}
+      fp.remake = (cancelled) => opts.make(cancelled); // the server stopped making it: a reader may ask for it again
       const pop = popup("server", btn);
       pop.onCancel = () => fp.stop();
       try { // the popup stays until the sound starts (a live recording: its first sentence)
