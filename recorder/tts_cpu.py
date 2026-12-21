@@ -36,12 +36,16 @@ opt = ort.SessionOptions()
 opt.intra_op_num_threads = int(os.environ.get("TTS_THREADS", "4"))
 opt.inter_op_num_threads = 1
 opt.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-sess = ort.InferenceSession(MODEL, opt, providers=["CPUExecutionProvider"])
+# A tool that only imports the text helpers (premake_tts.py) opens its own session and sets T.sess itself;
+# opening one here too would load the model twice per process and waste memory.
+HELPERS_ONLY = os.environ.get("TTS_HELPERS_ONLY") == "1"
+sess = None if HELPERS_ONLY else ort.InferenceSession(MODEL, opt, providers=["CPUExecutionProvider"])
 # Readers at the same time: one model session each (TTS_WORKERS); more wait in line for a free one.
 WORKERS = max(1, int(os.environ.get("TTS_WORKERS", "1")))
 free: "queue.Queue[ort.InferenceSession]" = queue.Queue()
-for _s in [sess] + [ort.InferenceSession(MODEL, opt, providers=["CPUExecutionProvider"]) for _ in range(WORKERS - 1)]:
-    free.put(_s)
+if not HELPERS_ONLY:
+    for _s in [sess] + [ort.InferenceSession(MODEL, opt, providers=["CPUExecutionProvider"]) for _ in range(WORKERS - 1)]:
+        free.put(_s)
 SID = META["speakers"][META["default_speaker"]]
 NOISE, _, NOISE_W = META["scales"]
 NOISE_W = 0.0  # no random tempo: at the model's 0.3 the same sentence varied by up to 25% (engine.js NOISE_W)
