@@ -147,6 +147,22 @@ func envInt(name string, def int) int {
 	return def
 }
 
+// envDB reads a level in dBFS (negative), e.g. REC_ROOM_MAX_DB=-55.
+func envDB(name string, def float64) float64 {
+	if v, err := strconv.ParseFloat(os.Getenv(name), 64); err == nil && v < 0 {
+		return v
+	}
+	return def
+}
+
+// Noise limits. Noise makes a recording useless for TTS, so both are strict and block.
+// Room check: the median 50 ms level of 5 s of silence must be below roomMaxDB (a TV, traffic
+// or a fan in the room keeps the median up, where a single click does not).
+// Upload: the quietest 10% of 50 ms frames (the pauses) must be below uploadMaxNoiseDB; a noisy
+// take is not saved, even with force.
+func roomMaxDB() float64        { return envDB("REC_ROOM_MAX_DB", -55) }
+func uploadMaxNoiseDB() float64 { return envDB("REC_MAX_NOISE_DB", -50) }
+
 func getClientIP(r *http.Request) string {
 	// Behind our own reverse proxy only: use the entry that proxy appended (the
 	// last one). Earlier entries come from the client and can be forged.
@@ -927,7 +943,15 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	if rmsDB < -35 {
 		issues = append(issues, "too_quiet")
 	}
-	if noiseDB > -45 {
+	// The page's capture gain (the mic level screen) is baked into the file, so undo it before
+	// the noise gate: boosting a weak mic with gain must not read as a noisy room. The metrics
+	// logged below stay as measured.
+	gainDB := 0.0
+	if g, err := strconv.ParseFloat(r.FormValue("gain"), 64); err == nil && g >= 0.2 && g <= 4 {
+		gainDB = 20 * math.Log10(g)
+	}
+	noisy := noiseDB-gainDB > uploadMaxNoiseDB()
+	if noisy {
 		issues = append(issues, "noisy")
 	}
 
@@ -951,15 +975,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	okFlag := true
-	for _, iss := range issues {
-		if iss != "noisy" {
-			okFlag = false
-			break
-		}
-	}
-	forced := r.FormValue("force") == "1"
-	if c := r.FormValue("capture"); c != "" { // which microphone channel the page kept (see pickChannel)
+	okFlag := len(issues) == 0
+	forced := r.FormValue("force") == "1" && !noisy // a noisy take can't be forced
+	if c := r.FormValue("capture"); c != "" {       // which microphone channel the page kept (see pickChannel)
 		log.Printf("upload %s capture: %.200q", idField, c)
 	}
 	saved := false
@@ -1120,19 +1138,23 @@ func (s *Server) handleMicCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid WAV")
 		return
 	}
-	_, _, rmsDB, noiseDB := computeMetrics(info)
+	_, _, rmsDB, _ := computeMetrics(info)
+	frames := frameLevels(info.samples, info.rate/20) // rate is at least 8000
+	sort.Float64s(frames)
+	median := frames[len(frames)/2]
 
-	var verdict string
-	if noiseDB < -55 {
+	limit := roomMaxDB()
+	verdict := "noisy"
+	if median < limit-10 {
 		verdict = "quiet_room"
-	} else if noiseDB < -45 {
+	} else if median < limit {
 		verdict = "ok"
-	} else {
-		verdict = "noisy"
 	}
 
 	writeJSON(w, 200, map[string]interface{}{
-		"noise_db": noiseDB,
+		"noise_db": median,
+		"limit_db": limit,
+		"pass":     verdict != "noisy",
 		"peak":     info.peak,
 		"rms_db":   rmsDB,
 		"verdict":  verdict,

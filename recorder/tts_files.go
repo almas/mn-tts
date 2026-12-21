@@ -51,7 +51,7 @@ func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
 	if t, ok := ttsTypes[ext]; ok {
 		h.Set("Content-Type", t)
 	}
-	if ext == ".html" || path.Base(rel) == "mntts.js" { // pages and the loader that names the current engine
+	if base := path.Base(rel); ext == ".html" || base == "mntts.js" || base == "mnstt.js" { // pages and the loaders that name the current engine
 		h.Set("Cache-Control", "no-cache")
 	} else {
 		h.Set("Cache-Control", "public, max-age=31536000, immutable")

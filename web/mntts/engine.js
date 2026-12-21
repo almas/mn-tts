@@ -6,7 +6,7 @@
 //   tts.toggle(button, () => text, { url, onAudio });  // play / pause; see toggle()
 //
 // Weights: Apache-2.0 (fine-tune of Bokhbat/mongolian-vits-tts on Common Voice, CC0). Code: MIT.
-import { normalize, splitSentences, toIds } from "./mn-text.js";
+import { normalize, shortSentences, splitSentences, toIds } from "./mn-text.js";
 
 // this file is served as e/mntts-<hash>.js; the model files stay in v1/ across engine updates
 const BASE = new URL("../v1/", import.meta.url).href;
@@ -177,7 +177,8 @@ export function textOf(el) {
 // ---------- text → pieces ----------
 async function pieces(text) {
   const lex = /[A-Za-z]/.test(text) ? await lexicon() : null;
-  return splitSentences(normalize(text, lex)); // whole sentences: no pause inside one
+  // long lines are cut first: the model squeezes a sentence much longer than ~220 letters and the sound is rushed
+  return splitSentences(shortSentences(normalize(text, lex), 220)); // whole sentences: no pause inside one
 }
 const GAP = 0.25; // seconds between pieces
 function leveled(wav) { // the model's loudness varies: bring each piece to the same peak

@@ -57,7 +57,7 @@ python tts/export_onnx.py --out models/tts-web   # model.onnx, model.int8.onnx (
 - **Quality:** the round-trip CER of the int8 model is 16.0%, against 15.1% for fp32.
 - **Speed:** blog pages cannot be cross-origin isolated, so WASM runs single-threaded. The engine therefore runs 2–3 workers in parallel, one per sentence. The real-time factor on a busy server CPU is 0.67 with 3 workers, against 1.4 with 1 worker.
 - **API:** `toggle(button, () => text)` plays, pauses and resumes. The first call downloads the model (about 55 MB with the runtime) behind a progress popup, then keeps it in Cache Storage. `textOf(el)` skips code, formulas and traditional script.
-- **Serving:** the recorder serves `dist/` under `/tts/` (env `REC_TTS_DIR`, versioned folders such as `v1/`). It sends CORS headers for `*.blogmn.net`, gzipped copies, and immutable cache headers. blogmn.net loads it from `https://www.blogmn.net/voice/tts/v1/mntts.js`.
+- **Serving:** the recorder serves `dist/` under `/tts/` (env `REC_TTS_DIR`, versioned folders such as `v1/`, and mn-stt's browser bundle as `stt/`). It sends CORS headers for `*.blogmn.net` and gzipped copies; engines and models are immutable, the loaders (`mntts.js`, `stt/mnstt.js`) and pages are `no-cache`. blogmn.net loads it from `https://www.blogmn.net/voice/tts/v1/mntts.js`.
 
 
 ## Server-side TTS (`recorder/tts_cpu.py`)
@@ -77,7 +77,9 @@ trained on voices that are free for any use.
   checked for length, clipping, loudness and noise, and optionally re-transcribed
   by the STT service from [mn-stt](https://github.com/almas/mn-stt) (`REC_STT_URL`) so misread sentences are caught at once.
 - `recorder/static/index.html`: the wizard. Screens are intro, CC0 consent (18+),
-  profile, mic check, then read and record. Audio is captured as lossless 16-bit WAV
+  profile, the resume link, mic test 1 (room noise + one-sentence level calibration),
+  mic test 2 (capture modes), then read and record.
+  Audio is captured as lossless 16-bit WAV
   in the browser. Keyboard: Space records, arrow keys move.
 - `recording/script.tsv`: 4,834 sentences from Common Voice (CC0), ordered so
   the first ~600 cover all common sound units, plus 40 loanword/number sentences.
@@ -96,7 +98,7 @@ Storage, per speaker in `REC_DATA/speakers/<id>/`: `wavs/<sentence>.wav`,
 `contact.json` (optional, never synced), `checks.jsonl`, `skips.jsonl`.
 `recorder/mnvoice-recorder.service` is a sandboxed systemd unit for it.
 
-### Open issue: noisy recordings on some phones
+### Noisy recordings on some phones (handled by the mic test steps)
 
 Recordings made on an Android phone (Chrome) play back with noise and sound odd, while other recording apps on
 the same phone record cleanly. What is known so far:
@@ -109,9 +111,51 @@ the same phone record cleanly. What is known so far:
   shows this per recording. Keeping the clearest of several channels (`pickChannel`) did not help.
 - An earlier affected recording had weak 1–3 kHz speech, a strong tone near 1.6 kHz and a high noise floor.
 
-Next things to try: record with the browser's processing on (`noiseSuppression`/`autoGainControl`, as most apps
-do) and compare; compare with `MediaRecorder` output; add a small test page that records the same sentence under
-several constraint sets and plays them back side by side.
+Cause: with `echoCancellation` off, Chrome on Android asks the phone for its "voice recognition" microphone input.
+On some phones that input is an unprocessed or far-from-the-mouth microphone, which fits weak 1–3 kHz speech, a
+steady tone and a high noise floor. With `echoCancellation` on, Chrome uses the call path instead (the mouth
+microphone with the phone's own noise reduction). `noiseSuppression` and `autoGainControl` are only the browser's
+software processing on top. On the affected phone the raw mode was noisy and the other modes recorded cleanly.
+
+Fix: after the profile, the recorder goes one screen at a time: the private link to come back later, mic test 1
+(the room noise check, 5 seconds of silence, then one calibration sentence whose level is fixed for the whole
+session), then mic test 2, where the volunteer reads one
+sentence in each capture mode (`raw`, `call`, `ns`, `all`, `mr`), plays them back one after another and picks the
+cleanest by radio; "Үргэлжлүүлэх ▶" starts the recording with that mode. `mr` (Горим 5) asks for no constraints
+at all — the phone's default audio chain, the way most apps record — but it is still captured through the same
+lossless pipeline, so the upload stays an uncompressed WAV. Each take shows its background level, speech level,
+the gap between them, any steady tone and the peak level.
+The choice is kept in the browser (`localStorage` `mnvoice_mic`), a link with `?mic=raw|call|ns|all|mr` sets it
+too, and returning volunteers go through both mic test steps again each time they continue. `MIC_DEFAULT`
+(`call`) is used only before a choice is made. The upload log line starts with `mode=...`.
+On the room/mic/record screens a fixed bar at the top always shows the level meter and the sentence being read.
+
+Level: the capture gain (`localStorage` `mnvoice_gain`, 0.2-4×, a WebAudio gain node in front of the capture) is
+set once, in the room check: after the 5 s of silence the volunteer reads one calibration sentence, and the gain
+that brings its speech (p95 of frame levels, raw) to `AUTO_TARGET_DB` (-18 dBFS) is used, capped so the boosted
+room floor stays at or below `AUTO_NOISE_CAP_DB` (-45 dBFS) and the predicted peak below `AUTO_PEAK_DB`
+(-2 dBFS). Every later take — mic test 2 and the real recordings — uses that same fixed gain and nothing touches
+the level mid-session; a manual level screen and per-take automatic adjusting were both tried and rejected on
+real phones, so being too loud/quiet is corrected by the volunteer (distance, voice). The gain is baked into the
+WAV, sent to the server as `gain` and undone before the noise gate.
+
+A take stops by itself once it goes quiet, instead of waiting for the volunteer to press stop: after at least one
+frame above `SILENCE_DB` (-42 dBFS, which is above any room that passes the room check and below normal speech),
+1.5 s without such a frame ends the recording (`SILENCE_MS`, the same rule for mic test 2 takes and real
+recordings). If nothing is said at all for 4 s (`SILENCE_START_MS`), the take stops too.
+
+Two checkboxes on the record screen drive the hands-free loop: "Хадгалсны дараа шууд дараагийн өгүүлбэр рүү
+шилжих" advances after a saved take, and "Автоматаар бичиж эхлэх" starts the next take by itself after a
+preparation delay of 2-15 s (number field, default 4; `localStorage` `mnvoice_autorec`, `mnvoice_autorec_n`).
+It is armed only for sentences that are not recorded yet, and any manual press, navigation or unchecking
+cancels the countdown.
+
+Noise is checked strictly because a noisy take is useless for TTS. The room check runs before every session (also for
+returning volunteers) and only lets the volunteer continue when the median 50 ms level of 5 s of silence is below
+`REC_ROOM_MAX_DB` (default -55 dBFS). An upload whose quietest 10% of 50 ms frames is above `REC_MAX_NOISE_DB`
+(default -50 dBFS) is not saved, and "save anyway" is not offered for it. Both are environment settings of the
+recorder service. `static/mictest.html` is the same comparison as a standalone page that
+also includes `MediaRecorder` with browser defaults.
 
 ## Licenses — read before using commercially
 

@@ -141,7 +141,7 @@ const ABBR_SORTED = Object.entries(ABBR).sort((a, b) => b[0].length - a[0].lengt
 const isAlpha = s => /^\p{L}+$/u.test(s);
 
 export function normalize(text, lex = null) {
-  let t = text.replaceAll(" ", " ");
+  let t = text.replaceAll(" ", " ").replace(/\r\n?/g, "\n");
   t = t.replace(/[“”„«»]/g, '"');
   t = englishToCyrillic(t, lex);
   t = t.replace(re(`${B0}(\\d{1,2}):(\\d{2})\\s+цаг(т|аас|ийн|)${B1}`), (_, h, mi, suf) => {
@@ -180,7 +180,33 @@ export function normalize(text, lex = null) {
   t = t.replace(/[A-Za-z]+/g, m => latinToCyr(m));
   t = t.replaceAll("&", " ба ").replaceAll("+", " нэмэх ").replaceAll("=", " тэнцүү ");
   t = t.replace(re(`[^${W}\\s.,!?;:\\-—()"'…]`), " ");
-  return t.replace(/\s+/g, " ").trim();
+  // Keep line breaks: poems and <br> lines are read separately instead of merging into one long sentence.
+  return t.replace(/[^\S\n]+/g, " ").replace(/\n+/g, "\n").trim();
+}
+
+// Cut every line longer than max chars (the voice squeezes very long sentences) and close each piece
+// with a sentence stop. Same as shortSentences in blogmn.net tts.go and short_sentences in textnorm.py.
+const endSentence = (p) => { p = p.replace(/[,;:\s]+$/, ""); return !p || /[.!?…]$/.test(p) ? p : p + "."; };
+const lastBreak = (r, marks) => {
+  for (let i = r.length - 1; i >= 40; i--) if (marks.includes(r[i]) && (marks === " " || i + 1 >= r.length || r[i + 1] === " ")) return i;
+  return -1;
+};
+export function shortSentences(text, maxChars = 220) {
+  const out = [];
+  for (const line of text.split("\n")) {
+    let r = [...line.trim()];
+    while (r.length > maxChars) {
+      const head = r.slice(0, maxChars);
+      let cut = lastBreak(head, ".!?…");
+      if (cut < 0) cut = lastBreak(head, ",;:");
+      if (cut < 0) cut = lastBreak(head, " ");
+      if (cut < 0) cut = maxChars - 1;
+      out.push(endSentence(r.slice(0, cut + 1).join("").trim()));
+      r = [...r.slice(cut + 1).join("").trim()];
+    }
+    out.push(endSentence(r.join("")));
+  }
+  return out.join("\n");
 }
 
 // Only at sentence ends (a cut inside a sentence is heard as a pause); a run-on longer than maxChars is cut

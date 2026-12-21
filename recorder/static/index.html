@@ -27,7 +27,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .top{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--mut)}
 .bar{height:8px;background:#9aa6b233;border-radius:8px;overflow:hidden;margin:8px 0}.bar>i{display:block;height:100%;background:var(--pri);width:0}
 .rec{width:96px;height:96px;border-radius:50%;background:var(--bad);color:#fff;font-size:15px;font-weight:700;display:block;margin:14px auto 6px;box-shadow:0 4px 14px #b3261e55}
-.rec.on{animation:pulse 1.2s infinite;border-radius:28px}
+.rec.on{animation:pulse 1.2s infinite;border-radius:28px;background:#eab308;color:#1b1f24}
 @keyframes pulse{50%{box-shadow:0 0 0 14px #b3261e22}}
 .meter{height:10px;border-radius:6px;background:#9aa6b233;overflow:hidden}.meter>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1e7a3c,#a15c00 75%,#b3261e 92%)}
 .status{min-height:1.6em;text-align:center;font-weight:600}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
@@ -46,16 +46,25 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
 .mine button{min-height:44px;padding:8px 12px;flex:none}.play{min-width:52px}
 .play.on{background:var(--pri);color:#fff}
 .auto{font-weight:400;font-size:15px;margin:12px 0 0}
+.mt{border-top:1px solid #9aa6b233;padding:12px 0}.mt b{display:block;margin-bottom:4px}.mt .chk{margin-top:8px}.mt-stats{font-size:14px;margin-top:6px;white-space:pre-line}
+.mt-rec.on{background:#eab308;color:#1b1f24}
 .steps{display:flex;gap:6px;margin-bottom:6px}.steps i{flex:1;height:4px;border-radius:4px;background:#9aa6b244}.steps i.on{background:var(--pri)}
+#float-meter{position:fixed;top:0;left:0;right:0;z-index:40;padding:5px 12px;background:#1b1f2422;backdrop-filter:blur(4px)}
+#float-meter>i{display:block;height:10px;width:0;border-radius:6px;background:linear-gradient(90deg,#1e7a3c,#a15c00 75%,#b3261e 92%)}
+#f-text{margin:0 0 4px 110px;font-size:15.5px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.float-on main{padding-top:92px}
+#back-btn{position:fixed;left:3px;top:3px;z-index:50;border-radius:22px;background:var(--card);color:var(--ink);padding:12px 16px;box-shadow:0 2px 12px #0006;touch-action:none;cursor:grab}
 </style>
 </head>
 <body>
 <main>
-  <div class="steps" id="steps"><i></i><i></i><i></i><i></i></div>
+  <div id="float-meter" class="hide"><p id="f-text" class="hide"></p><i id="f-level"></i></div>
+  <button id="back-btn" class="small hide" onclick="if(!this.dataset.dragged)goBack()">← Буцах</button>
+  <div class="steps" id="steps"><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
   <!-- 1. welcome -->
   <section id="s-welcome" class="card">
-    <h1>Монгол хэлний нээлттэй дуу хоолой 🎙️</h1>
+    <h1>Дуу хоолойгоо хандивлах 🎙️</h1>
     <p>Та дэлгэцэн дээр гарах өгүүлбэрүүдийг уншиж бичүүлснээр <b>хэн ч чөлөөтэй ашиглах монгол яриа үүсгэгч (TTS)</b> бүтээхэд тусална.</p>
     <p class="mut">Нэг өгүүлбэр ≈ 5–10 секунд. 10 минут уншихад ойролцоогоор 80 өгүүлбэр болно. Хүссэн үедээ зогсоож, дараа нь үргэлжлүүлж болно.</p>
     <p><b>Бэлтгэл:</b> нам гүм өрөө, утсаа амнаасаа 20–30 см зайтай барих, <span class="red">ердийн хурдаар</span> тод уншина.</p>
@@ -87,7 +96,7 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
   <!-- 3. profile -->
   <section id="s-profile" class="card hide">
     <h2>Таны тухай</h2>
-    <label for="p-name">Нэр эсвэл хоч</label><input id="p-name" autocomplete="nickname" maxlength="60">
+    <label for="p-name">Нэр эсвэл хоч (заавал биш)</label><input id="p-name" autocomplete="nickname" maxlength="60" placeholder="хоосон үед автоматаар «Guest…» болно">
     <div class="row">
       <div><label for="p-gender">Хүйс</label><select id="p-gender"><option value="">—</option><option value="female">Эмэгтэй</option><option value="male">Эрэгтэй</option><option value="other">Бусад / хэлэхгүй</option></select></div>
       <div><label for="p-age">Нас</label><select id="p-age"><option value="">—</option><option>18-24</option><option>25-34</option><option>35-44</option><option>45-54</option><option>55-64</option><option>65+</option><option value="under18">18 хүрээгүй</option></select></div>
@@ -96,24 +105,52 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
     <label for="p-device">Бичих төхөөрөмж</label><select id="p-device"><option value="phone">Утасны микрофон</option><option value="headset">Чихэвчний микрофон</option><option value="usb">USB / мэргэжлийн микрофон</option><option value="laptop">Зөөврийн компьютер</option></select>
     <label for="p-contact">Холбоо барих (заавал биш)</label><input id="p-contact" placeholder="и-мэйл эсвэл утас" maxlength="100">
     <p class="mut">Холбоо барих мэдээлэл нь зөвхөн бичлэгээ устгуулах хүсэлт гаргахад хэрэгтэй.</p>
-    <div class="row"><button onclick="go('consent')">Буцах</button><button class="pri" onclick="createSpeaker()">Үргэлжлүүлэх</button></div>
+    <div class="row"><button class="pri" onclick="createSpeaker()">Үргэлжлүүлэх</button></div>
     <p class="status bad" id="p-err"></p>
   </section>
 
-  <!-- 4. mic check -->
-  <section id="s-mic" class="card hide">
-    <h2>Микрофон шалгах</h2>
-    <p>«Шалгах» дарж <b>5 секунд чимээгүй</b> байгаарай. Өрөөний дуу чимээг хэмжинэ.</p>
-    <div class="meter"><i id="mic-level"></i></div>
-    <p class="status" id="mic-status"></p>
-    <div class="row"><button class="pri" id="mic-btn" onclick="micCheck()">Шалгах</button><button id="mic-skip" class="hide" onclick="go('record')">Үргэлжлүүлэх</button></div>
+  <!-- 4. how to come back later -->
+  <section id="s-save" class="card hide">
     <div id="resume-box" class="save hide"></div>
+    <div class="row" style="margin-top:14px"><button class="pri" onclick="go('room')">Үргэлжлүүлэх ▶</button></div>
   </section>
 
-  <!-- 5. record -->
+  <!-- 5. room noise check: 5 s of silence measured by the server, then one calibration sentence
+       whose level fixes the capture gain for every later take and recording -->
+  <section id="s-room" class="card hide">
+    <h2>Микрофон шалгах</h2>
+    <p>«Шалгах» дарж <b>5 секунд чимээгүй</b> байгаарай. Өрөөний дуу чимээг хэмжиж дууссаны дараа нэг
+      туршилтын өгүүлбэр уншина уу — тэр үеийн дууны түвшин бүх бичлэгт нэгэрт тохируулагдана.</p>
+    <div class="meter"><i id="room-level"></i></div>
+    <div class="sentence hide" id="room-say" lang="mn"></div>
+    <p class="status" id="room-status"></p>
+    <div class="row"><button class="pri" id="room-btn" onclick="roomCheck()">Шалгах</button><button id="room-next" class="hide" onclick="go('mic')">Үргэлжлүүлэх ▶</button></div>
+    <p class="mut" style="margin-top:16px">Таны цаг гаргаж хийсэн бичлэг бидэнд маш үнэтэй. Арын чимээ (зурагт, хөгжим, хүмүүсийн яриа,
+      машины дуу, сэнс гэх мэт) орсон бичлэгийг яриа үүсгэгч сургахад ашиглах боломжгүй болж, таны хөдөлмөр дэмий үрэгдэнэ.
+      Тиймээс нам гүм газар сонгож өгөхийг хүсье. Баярлалаа! 🙏</p>
+  </section>
+
+  <!-- 6. mic test 2: mictest.html's comparison inside the wizard — each mode records the same
+       sentence, listen back, pick one by radio, "Үргэлжлүүлэх" starts the real recording -->
+  <section id="s-mic" class="card hide">
+    <h2>Микрофон шалгах — горимуудын харьцуулалт</h2>
+    <p>Утас болгон микрофон өөр өөрөөр ажилладаг. Доорх өгүүлбэрийг <b>горим бүрээр нэг удаа</b> уншиж бичээд, ▶ дарж
+      дарааллаар нь сонсоорой. Горим бүрт орчин, чимээ, утаснаасаа зай, байрлалаа өөрчлөхгүй шалгаарай. Хамгийн тод, цэвэр
+      сонсогдсон горимынхаа <b>дугуйг</b> сонгоод «Үргэлжлүүлэх ▶» дарна уу.</p>
+    <div class="sentence" id="mt-text" lang="mn">Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.</div>
+    <details><summary class="mut">Өгүүлбэр солих</summary><textarea id="mt-edit" rows="2"></textarea></details>
+    <div class="meter"><i id="mic-level"></i></div>
+    <div id="mt-modes"></div>
+    <p class="status" id="mic-status"></p>
+    <div class="row"><button class="pri" id="mt-next" disabled onclick="mtContinue()">Үргэлжлүүлэх ▶</button></div>
+    <p class="mut" id="mt-current"></p>
+  </section>
+
+  <!-- 7. record -->
   <section id="s-record" class="card hide">
     <div class="top"><span id="r-pos"></span><span id="r-min"></span></div>
     <div class="bar"><i id="r-bar"></i></div>
+    <p class="red">Алдаатай уншихгүйн тулд бичиж эхлэхээс өмнө нэг удаа сайн уншаад бэлдсэний дараа бичээрэй. Алдаатай уншсан бол дахин бичиж засаарай.</p>
     <div class="sentence" id="r-text" lang="mn"></div>
     <textarea id="r-edit" class="hide" rows="3"></textarea>
     <div class="meter"><i id="r-level"></i></div>
@@ -125,13 +162,17 @@ input,select,textarea{font:inherit;width:100%;padding:12px;border-radius:10px;bo
       <button id="r-next" class="pri hide" onclick="move(1)">Дараах ▶</button>
     </div>
     <label class="chk auto"><input type="checkbox" id="r-auto"> Хадгалсны дараа шууд дараагийн өгүүлбэр рүү шилжих</label>
+    <label class="chk auto"><input type="checkbox" id="r-autorec"> Автоматаар бичиж эхлэх</label>
+    <div class="row hide" id="r-autorec-secs" style="align-items:center;max-width:230px;margin-top:6px">
+      <input type="number" id="r-autorec-n" min="2" max="15" step="1" value="4"><span class="mut" style="flex:none">секунд</span>
+    </div>
     <div class="row" style="margin-top:10px">
       <button class="small" onclick="move(-1)">◀ Өмнөх</button>
       <button class="small" onclick="toggleEdit()">✎ Текст засах</button>
       <button class="small" onclick="skip()">Алгасах ▶</button>
     </div>
     <p class="mut" style="margin-top:14px">Компьютер дээр: <b>Space</b> — бичих/зогсоох, <b>→</b> — дараах.</p>
-    <div class="row"><button class="small" onclick="showMine()">🎧 Миний бичлэгүүдийг сонсох</button><button class="small" onclick="finish()">Өнөөдөртөө дуусгах</button></div>
+    <div class="row"><button class="small" onclick="showMine()">🎧 Миний бичлэгүүдийг сонсох</button><button class="small" onclick="go('room')">🎙 Микрофон дахин шалгах</button><button class="small" onclick="finish()">Өнөөдөртөө дуусгах</button></div>
   </section>
 
   <!-- my recordings: listen and check -->
@@ -160,16 +201,46 @@ const S = { token: null, me: null, idx: 0, total: 0, cur: null, rec: false, chun
             analyser: null, stream: null, lastBlob: null, lastText: "", sessionStart: Date.now(), lastBreak: Date.now(), consentVersion: "cc0-v1" };
 const ISSUE = { too_short: "Хэт богино байна", too_long: "Хэт урт байна", clipping: "Хэт чанга — утсаа арай холдуулаарай",
   too_quiet: "Хэт сул — ойртож, арай чанга уншаарай", noisy: "Орчны дуу чимээ их байна", mismatch: "Текстээс зөрүүтэй уншсан байж магадгүй" };
-const ORDER = ["welcome", "consent", "profile", "mic", "record", "done", "mine"];
+const ORDER = ["welcome", "consent", "profile", "save", "room", "mic", "record", "done", "mine"];
+// one global "← Буцах" for every screen except the first; mine and done both lead back to the record screen
+const BACK = { consent: "welcome", profile: "consent", save: "profile", room: "save", mic: "room", record: "mic", mine: "record", done: "record" };
+let curScreen = "welcome";
+function goBack() {
+  if (S.rec || mtBusy) return;  // a take is running: stop it with the ⏹ on the same screen first
+  const prev = BACK[curScreen];
+  if (prev) go(prev);
+}
 
 function go(name, at) {
   stopPlay();
+  clearAutoRec();
   for (const n of ORDER) $("s-" + n).classList.toggle("hide", n !== name);
-  const k = Math.min(3, Math.max(0, ORDER.indexOf(name) - 1));
+  const k = Math.min(5, Math.max(0, ORDER.indexOf(name) - 1));
   [...$("steps").children].forEach((e, i) => e.classList.toggle("on", i <= k));
   $("steps").classList.toggle("hide", name === "welcome" || name === "done" || name === "mine");
+  curScreen = name;
+  $("back-btn").classList.toggle("hide", !BACK[name]);
+  $("back-btn").disabled = false;
   if (name === "record") startRecordScreen(at);
+  if (name === "mic") renderMicTest();
+  if (name === "room") resetRoom();
   window.scrollTo(0, 0);
+  updateFloatMeter();
+}
+// on the measuring screens a fixed bar at the top carries the level meter and the sentence being
+// read (on the room screen, the calibration sentence once it starts) — always visible, so scrolling
+// never loses the level or the text
+function updateFloatMeter() {
+  const show = curScreen === "room" || curScreen === "mic" || curScreen === "record";
+  $("float-meter").classList.toggle("hide", !show);
+  document.body.classList.toggle("float-on", show);
+  syncFloatText();
+}
+function syncFloatText() {
+  const say = curScreen === "room" && !$("room-say").classList.contains("hide") ? $("room-say") : null;
+  const src = curScreen === "mic" ? $("mt-text") : curScreen === "record" ? $("r-text") : say;
+  $("f-text").textContent = src ? src.textContent : "";
+  $("f-text").classList.toggle("hide", !src);
 }
 async function api(path, opt = {}) {
   const r = await fetch(path, opt);
@@ -181,13 +252,15 @@ const j = body => ({ method: "POST", headers: { "Content-Type": "application/jso
 // ---------- consent / profile ----------
 ["c1", "c2"].forEach(id => $(id).addEventListener("change", () => $("consent-next").disabled = !($("c1").checked && $("c2").checked)));
 async function createSpeaker() {
-  const name = $("p-name").value.trim(), age = $("p-age").value;
-  if (!name) return $("p-err").textContent = "Нэр эсвэл хочоо оруулна уу.";
+  if (S.token) return go("save");  // profile opened with "Буцах" shows what was filled in; a second speaker is never made
+  const age = $("p-age").value;
+  let name = $("p-name").value.trim();
+  if (!name) name = $("p-name").value = "Guest" + (100 + Math.floor(Math.random() * 900));  // the server keeps a name per speaker; an empty one gets a guest handle the volunteer can see and reuse for "Нэр, нууц үгээрээ"
   if (!$("p-gender").value || !age) return $("p-err").textContent = "Хүйс, насаа сонгоно уу.";
   try {
     const r = await api("api/speaker", j({ name, gender: $("p-gender").value, age_range: age, dialect: $("p-dialect").value,
       device: $("p-device").value, contact: $("p-contact").value.trim(), consent_version: S.consentVersion, consent_accepted: true }));
-    setToken(r.token); go("mic");
+    setToken(r.token); go("save");
   } catch (e) { $("p-err").textContent = "Алдаа: " + e.message; }
 }
 function setToken(t) {
@@ -252,7 +325,7 @@ async function loginSecret() {
 function showWelcomeBack() {  // returning volunteer: big, well-separated "continue" target
   const h = $("resume-hint"); h.className = "welcome-back"; h.textContent = "";
   const b = document.createElement("span"); b.className = "wb-name"; b.textContent = `Тавтай морил, ${S.me.profile.name}!`;
-  const btn = document.createElement("button"); btn.className = "pri"; btn.textContent = "Үргэлжлүүлэх ▶"; btn.onclick = () => go("record");
+  const btn = document.createElement("button"); btn.className = "pri"; btn.textContent = "Үргэлжлүүлэх ▶"; btn.onclick = () => go("room");  // returning volunteers check the room and pick the capture mode again each visit
   h.append(b, `Та ${S.me.done} өгүүлбэр бичсэн байна.`, btn);
   $("s-welcome").classList.add("returning");
 }
@@ -261,12 +334,36 @@ function showWelcomeBack() {  // returning volunteer: big, well-separated "conti
 // Every channel is kept: phones often give a stereo track from two microphones, and channel 0 can be the
 // noise-reference mic away from the mouth (muffled, noisy). pickChannel() keeps the clearest one.
 const WORKLET = `class C extends AudioWorkletProcessor{process(i){const c=i[0];if(c&&c[0])this.port.postMessage(c.map(a=>a.slice(0)));return true}}registerProcessor('cap',C)`;
-async function ensureAudio() {
+// Capture modes. On Android, Chrome picks the microphone path from echoCancellation: off asks the phone for its
+// "voice recognition" input, which on some phones is an unprocessed or far-from-the-mouth mic (noisy, thin speech);
+// on gives the call path (the mouth mic with the phone's own noise reduction). noiseSuppression and autoGainControl
+// are the browser's software processing. Phones differ, so the mic check step records the same sentence in each mode
+// and the volunteer picks the one that sounds clean; the choice is kept in localStorage. ?mic=<mode> sets it too.
+// mr is the browser's default audio chain — no constraints at all, the way most apps record. It is still captured
+// through this lossless PCM pipeline, so the upload stays an uncompressed WAV; only the microphone path differs.
+const MIC_MODES = {
+  raw:  { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  call: { echoCancellation: true,  noiseSuppression: false, autoGainControl: false },
+  ns:   { echoCancellation: false, noiseSuppression: true,  autoGainControl: false },
+  all:  { echoCancellation: true,  noiseSuppression: true,  autoGainControl: true },
+  mr:   null,
+};
+const MIC_NAMES = { raw: "Горим 1 — боловсруулалтгүй түүхий дуу", call: "Горим 2 — утасны ярианы микрофон",
+  ns: "Горим 3 — чимээ дарах", all: "Горим 4 — бүх боловсруулалт",
+  mr: "Горим 5 — MediaRecorder, браузерайн стандарт тохиргоо (ихэнх апп шиг)" };
+const MIC_DEFAULT = "call";  // only used before a volunteer has picked a mode; raw was noisy on some Android phones
+function micMode() {
+  const q = new URLSearchParams(location.search).get("mic");
+  if (q in MIC_MODES) localStorage.setItem("mnvoice_mic", q);
+  const m = localStorage.getItem("mnvoice_mic");
+  return m in MIC_MODES ? m : MIC_DEFAULT;
+}
+const hasMicChoice = () => { micMode(); return localStorage.getItem("mnvoice_mic") in MIC_MODES; };
+async function initAudio() {
   if (S.ctx) { if (S.ctx.state === "suspended") await S.ctx.resume(); return; }
-  S.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
   S.ctx = new (window.AudioContext || window.webkitAudioContext)();
-  S.src = S.ctx.createMediaStreamSource(S.stream);
-  S.analyser = S.ctx.createAnalyser(); S.analyser.fftSize = 1024; S.src.connect(S.analyser);
+  S.analyser = S.ctx.createAnalyser(); S.analyser.fftSize = 1024;
+  S.gain = S.ctx.createGain(); S.gain.gain.value = micGainVal();  // capture gain set on the level screen
   const onData = d => { if (S.rec) S.chunks.push(d); };
   if (S.ctx.audioWorklet) {
     await S.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" })));
@@ -276,19 +373,82 @@ async function ensureAudio() {
     S.node.onaudioprocess = e => { const b = e.inputBuffer; onData(Array.from({ length: b.numberOfChannels }, (_, k) => b.getChannelData(k).slice(0))); };
   }
   const mute = S.ctx.createGain(); mute.gain.value = 0;
-  S.src.connect(S.node); S.node.connect(mute); mute.connect(S.ctx.destination);
+  S.node.connect(mute); mute.connect(S.ctx.destination);
   meterLoop();
 }
+// capture gain, 0.2..4×, set automatically from the take analysis, remembered per phone
+function micGainVal() { const v = parseFloat(localStorage.getItem("mnvoice_gain")); return v >= 0.2 && v <= 4 ? v : 1; }
+// (re)open the microphone in the given mode and feed it to the meter and the capture node
+async function openStream(mode) {
+  await initAudio();
+  if (S.micMode === mode && S.stream?.getAudioTracks().some(t => t.readyState === "live")) return;
+  if (S.src) { S.src.disconnect(); S.src = null; }
+  if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
+  const c = MIC_MODES[mode];
+  // mr passes no constraints at all: the phone's own default audio chain, like most recording apps
+  S.stream = await navigator.mediaDevices.getUserMedia({ audio: c ? { channelCount: 1, ...c } : true });
+  S.micMode = mode;
+  S.src = S.ctx.createMediaStreamSource(S.stream);
+  S.src.connect(S.gain);
+  S.gain.connect(S.analyser); S.gain.connect(S.node);  // the gain drives the meter too: the level screen sees what is recorded
+  detectMicDevice();
+}
+// Best-effort recording-device guess for the profile select: the user agent says phone or laptop;
+// once the mic is open the track label can reveal a headset or an external mic. A manual choice wins.
+let deviceTouched = false, deviceLocked = false;
+$("p-device").addEventListener("change", () => deviceTouched = true);
+function guessDevice() {
+  if (deviceTouched || deviceLocked) return;
+  $("p-device").value = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ? "phone" : "laptop";
+}
+function detectMicDevice() {
+  if (deviceTouched || deviceLocked) return;
+  const label = (S.stream?.getAudioTracks()[0]?.getSettings?.().label || "").toLowerCase();
+  if (!label) return;
+  if (/headset|headphone|earphone|earbud|bluetooth|чихэвч/.test(label)) { $("p-device").value = "headset"; deviceLocked = true; }
+  else if (/usb|interface|audio (in|input)|line.?in/.test(label) && !/built-?in|internal/.test(label)) { $("p-device").value = "usb"; deviceLocked = true; }
+}
+guessDevice();
+async function ensureAudio() { await openStream(micMode()); }
+// auto-stop a take when it goes quiet: the -42 dBFS gate stays above any room that passes the room check
+// (≤ -50 dBFS, measured with gain 1) and below normal reading peaks; 1.5 s of silence is longer than the
+// pauses inside a sentence (~0.8 s) but snappy enough at the end of one. If nothing is said at all for 4 s,
+// the take stops as well — the upload would only be rejected as too_quiet otherwise.
+const SILENCE_DB = -42, SILENCE_MS = 1500, SILENCE_START_MS = 4000;
 function meterLoop() {
   const buf = new Float32Array(S.analyser.fftSize);
   const tick = () => {
     S.analyser.getFloatTimeDomainData(buf);
     let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v));
-    const w = Math.min(100, Math.max(0, (20 * Math.log10(p + 1e-6) + 60) / 60 * 100)) + "%";
-    $("mic-level").style.width = $("r-level").style.width = w;
+    const db = 20 * Math.log10(p + 1e-6);
+    $("f-level").style.width = $("room-level").style.width = $("mic-level").style.width = $("r-level").style.width = Math.min(100, Math.max(0, (db + 60) / 60 * 100)) + "%";
+    const now = performance.now();
+    if (S.rec && S.autoCb) {
+      if (db > SILENCE_DB) { S.voiceAt = now; S.speechSeen = true; }
+      else if ((S.speechSeen && now - S.voiceAt > SILENCE_MS) || (!S.speechSeen && now - S.recT0 > SILENCE_START_MS)) {
+        const cb = S.autoCb; S.autoCb = null; cb();
+      }
+    }
     requestAnimationFrame(tick);
   };
   tick();
+}
+// capture gain: set once by the room check's calibration sentence; every later take (mic test 2, the
+// real recordings) records at this fixed level — per-take automatic adjusting was tried and rejected
+// on real phones. The calibration sentence's speech (p95 of its raw frame levels) is brought to
+// AUTO_TARGET_DB; the room noise floor measured raw caps how much we may add, so a boosted weak mic
+// never pushes the recorded floor past AUTO_NOISE_CAP_DB, and the take's peak keeps a hot mic below
+// AUTO_PEAK_DB so takes do not come back clipping. The upload sends this gain and the server
+// subtracts it before the noise gate. 0.2..4× matches the range the server accepts.
+const AUTO_TARGET_DB = -18, AUTO_NOISE_CAP_DB = -45, AUTO_PEAK_DB = -2;
+function autoGain(a) {
+  let g = Math.pow(10, (AUTO_TARGET_DB - a.speech) / 20);
+  if (typeof S.roomFloorDb === "number") g = Math.min(g, Math.pow(10, (AUTO_NOISE_CAP_DB - S.roomFloorDb) / 20));
+  if (typeof a.peak === "number" && a.peak > 0) g = Math.min(g, Math.pow(10, (AUTO_PEAK_DB - 20 * Math.log10(a.peak)) / 20));
+  g = Math.min(4, Math.max(0.2, g));
+  if (S.gain) S.gain.gain.value = g;
+  localStorage.setItem("mnvoice_gain", String(g));
+  return g;
 }
 // chunks are [ch0, ch1, ...] per block: the channel with the best speech-to-background ratio, as plain blocks
 function pickChannel(chunks) {
@@ -315,25 +475,171 @@ function wavBlob(chunks, rate) {
   let o = 44; for (const c of chunks) for (const v of c) { b.setInt16(o, Math.max(-1, Math.min(1, v)) * 0x7fff, true); o += 2; }
   return new Blob([b], { type: "audio/wav" });
 }
-async function captureFor(ms) {
-  S.chunks = []; S.rec = true; await new Promise(r => setTimeout(r, ms)); S.rec = false;
-  return wavBlob(pickChannel(S.chunks), S.ctx.sampleRate);
+// ---------- room check: 5 seconds of silence measured by the server, then one calibration sentence ----------
+// the room must pass every time before recording: a noisy room makes the recordings useless.
+// when it passes, one sentence is read and its raw level sets the capture gain once; every later
+// take (mic test 2, the real recordings) uses that fixed gain — level is then the volunteer's own
+// job (distance, voice), per-take automatic adjusting was tried and rejected on real phones
+const ROOM_SAY = "Өнөөдөр цаг агаар сайхан байгаа тул бид гадаа зугаалахаар гарлаа.";
+let roomStage = 0, roomMsgHtml = "";  // 1 = silence running, 2 = calibration sentence running
+function resetRoom() {
+  roomStage = 0;
+  $("room-status").textContent = ""; $("room-next").classList.add("hide");
+  $("room-say").classList.add("hide"); syncFloatText();
+  $("room-btn").textContent = "Шалгах"; $("room-btn").classList.add("pri");
 }
-
-// ---------- mic check ----------
-async function micCheck() {
-  try { await ensureAudio(); } catch (e) { return $("mic-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; }
-  $("mic-btn").disabled = true; $("mic-status").textContent = "Чимээгүй байгаарай… 5";
-  let s = 5; const t = setInterval(() => { s--; if (s > 0) $("mic-status").textContent = "Чимээгүй байгаарай… " + s; }, 1000);
-  const blob = await captureFor(5000); clearInterval(t);
-  const fd = new FormData(); fd.append("file", blob, "mic.wav");
+async function roomCheck() {
+  if (roomStage === 2) return roomSayStop();  // the button stops the calibration take
+  $("room-next").classList.add("hide");
+  try { await ensureAudio(); } catch (e) { return $("room-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; }
+  const gPrev = S.gain.gain.value; S.gain.gain.value = 1;  // the room limit and the calibration sentence are measured at gain 1
+  $("back-btn").disabled = true;
+  $("room-btn").disabled = true; $("room-status").textContent = "Чимээгүй байгаарай… 5";
+  roomStage = 1;
+  let n = 5; const t = setInterval(() => { n--; if (n > 0) $("room-status").textContent = "Чимээгүй байгаарай… " + n; }, 1000);
+  S.chunks = []; S.rec = true; await new Promise(r => setTimeout(r, 5000)); S.rec = false; clearInterval(t);
+  roomStage = 0;
+  const fd = new FormData(); fd.append("file", wavBlob(pickChannel(S.chunks), S.ctx.sampleRate), "mic.wav");
+  let pass = false;
   try {
     const r = await api("api/miccheck", { method: "POST", body: fd });
-    const msg = { quiet_room: ["ok", "Маш сайн — нам гүм орчин ✓"], ok: ["ok", "Болно ✓"], noisy: ["warn", "Орчинд дуу чимээ их байна. Боломжтой бол илүү нам гүм газар очоорой."] }[r.verdict] || ["warn", r.verdict];
-    $("mic-status").innerHTML = `<span class="${msg[0]}">${msg[1]}</span> <span class="mut">(${r.noise_db.toFixed(0)} dB)</span>`;
-  } catch (e) { $("mic-status").textContent = "Алдаа: " + e.message; }
-  $("mic-btn").disabled = false; $("mic-btn").textContent = "Дахин шалгах"; $("mic-skip").classList.remove("hide");
-  $("mic-skip").classList.add("pri");
+    pass = r.pass ?? r.verdict !== "noisy";  // older servers send no "pass"
+    if (typeof r.noise_db === "number") S.roomFloorDb = r.noise_db;  // raw floor, caps the calibrated gain
+    const msg = { quiet_room: ["ok", "Маш сайн — нам гүм орчин ✓"], ok: ["ok", "Болно ✓"],
+      noisy: ["bad", "Орчинд дуу чимээ их байна. Илүү нам гүм газар очоод «Дахин шалгах» дарна уу."] }[r.verdict] || ["bad", r.verdict];
+    const lim = r.limit_db != null ? `, ${r.limit_db.toFixed(0)} dB-ээс бага байх ёстой` : "";
+    roomMsgHtml = `<span class="${msg[0]}">${msg[1]}</span> <span class="mut">(${r.noise_db.toFixed(0)} dB${lim})</span>`;
+  } catch (e) { roomMsgHtml = "Алдаа: " + e.message; }
+  if (pass) return roomSayStart();
+  S.gain.gain.value = gPrev;
+  $("back-btn").disabled = false;
+  $("room-status").innerHTML = roomMsgHtml;
+  $("room-btn").disabled = false; $("room-btn").textContent = "Дахин шалгах"; $("room-btn").classList.add("pri");
+}
+function roomSayStart() {
+  roomStage = 2;
+  $("room-say").textContent = ROOM_SAY; $("room-say").classList.remove("hide"); syncFloatText();
+  $("room-status").innerHTML = roomMsgHtml + " Одоо доорх өгүүлбэрээ <b>чанга, тод</b> уншаарай — дууны түвшин үүгээр нэгэрт тохируулагдана.";
+  $("room-btn").textContent = "■ Зогсоох";
+  S.chunks = []; S.rec = true; S.autoCb = roomSayStop; S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
+}
+async function roomSayStop() {
+  if (roomStage !== 2) return;
+  roomStage = 0; S.autoCb = null;
+  $("room-btn").disabled = true;
+  await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
+  S.rec = false;
+  const blocks = pickChannel(S.chunks), rate = S.ctx.sampleRate;
+  const all = new Float32Array(blocks.reduce((n, b) => n + b.length, 0));
+  let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
+  const a = analyse(all, rate);
+  let g;
+  if (a.speech != null) g = autoGain(a);
+  else { g = 1; S.gain.gain.value = 1; localStorage.setItem("mnvoice_gain", "1"); }
+  $("room-say").classList.add("hide"); syncFloatText();
+  $("back-btn").disabled = false;
+  $("room-status").innerHTML = roomMsgHtml + (a.speech != null
+    ? ` <span class="mut">Дууны түвшин автоматаар ${g.toFixed(1)}× болж тогтоогдлоо — дараагийн бүх бичлэг энэ түвшнээр бичигдэнэ.</span>`
+    : ` <span class="mut">Уншилт бүртгэгдсэнгүй, түвшин 1× хэвээр байна.</span>`);
+  $("room-btn").disabled = false; $("room-btn").textContent = "Дахин шалгах"; $("room-btn").classList.add("pri");
+  $("room-next").classList.remove("hide"); $("room-next").classList.add("pri");
+}
+
+// ---------- mic test 2: the same sentence in each capture mode, listen back, pick one by radio ----------
+// static/mictest.html's comparison inside the wizard: the 4 capture modes, plus the browser's own
+// MediaRecorder path as a reference row (the recorder cannot use it). mictest.html has per-row
+// Save (download) and Use buttons; here the pick is a radio and one "Үргэлжлүүлэх ▶" button starts recording.
+// Background level (quiet frames), speech level (loud frames), steady background tone, peak — same numbers as mictest.html.
+function analyse(s, rate) {
+  const f = Math.max(1, Math.round(rate * 0.02)), lv = [];
+  let peak = 0, clip = 0;
+  for (let i = 0; i < s.length; i += f) {
+    let e = 0; const end = Math.min(s.length, i + f);
+    for (let k = i; k < end; k++) { const a = Math.abs(s[k]); e += a * a; if (a > peak) peak = a; if (a > 0.99) clip++; }
+    lv.push({ i, db: 10 * Math.log10(e / (end - i) + 1e-12) });
+  }
+  if (!lv.length) return { cls: "bad", text: "Бичлэг хоосон байна." };
+  const sorted = lv.map(x => x.db).sort((a, b) => a - b), p = q => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+  const noise = p(0.1), speech = p(0.95), gap = speech - noise;
+  let tone = null;  // Goertzel over the quietest frames, 300 Hz - 4 kHz
+  const quiet = lv.filter(x => x.db <= p(0.2)).slice(0, 40);
+  if (quiet.length) {
+    const pw = hz => { let t = 0; const w = 2 * Math.cos(2 * Math.PI * hz / rate);
+      for (const q of quiet) { let a = 0, b = 0; for (let k = q.i; k < Math.min(s.length, q.i + f); k++) { const c = s[k] + w * a - b; b = a; a = c; } t += a * a + b * b - w * a * b; }
+      return t; };
+    const bins = []; for (let hz = 300; hz <= 4000; hz += 50) bins.push({ hz, v: pw(hz) });
+    const med = bins.map(x => x.v).sort((a, b) => a - b)[bins.length >> 1] + 1e-20, top = bins.reduce((a, b) => b.v > a.v ? b : a);
+    const over = 10 * Math.log10(top.v / med);
+    if (over > 12) tone = `${top.hz} Гц, дэвсгэрийн бусад хэсгээс ${over.toFixed(0)} dB давсан`;
+  }
+  const cls = gap >= 35 && !tone && !clip ? "ok" : gap >= 25 ? "warn" : "bad";
+  const word = { ok: "Сайн", warn: "Дунд зэрэг", bad: "Муу" }[cls];
+  return { cls, noise, speech, peak, text: `${word}: арын чимээ ${noise.toFixed(0)} dB · яриа ${speech.toFixed(0)} dB · зөрүү ${gap.toFixed(0)} dB` +
+    (clip ? ` · ${clip} хэсэг хэт чанга, дуу тасарсан` : "") +
+    `\nТогтмол дуу: ${tone || "алга"}` +
+    `\n${rate} Гц · оргил ${(20 * Math.log10(peak + 1e-9)).toFixed(1)} dB` };
+}
+let mtBusy = null, mtEditBound = false;
+const MT_REC = "● Бичих", MT_STOP = "■ Зогсоох", MT_AGAIN = "● Дахин бичих";
+function renderMicTest() {
+  const chosen = hasMicChoice() ? micMode() : null;
+  $("mt-current").textContent = chosen ? "Энэ утас дээрх бичлэгийн горим: " + MIC_NAMES[chosen] : "";
+  $("mt-next").disabled = !chosen;
+  if (!mtEditBound) {
+    mtEditBound = true;
+    $("mt-edit").value = $("mt-text").textContent;
+    $("mt-edit").addEventListener("input", e => { $("mt-text").textContent = e.target.value; syncFloatText(); });
+  }
+  const box = $("mt-modes"); if (box.childElementCount) return;
+  for (const id of Object.keys(MIC_MODES)) {
+    const row = document.createElement("div"); row.className = "mt";
+    row.innerHTML = `<b></b><div class="row"><button class="small mt-rec"></button><button class="small play" disabled aria-label="Сонсох">▶</button></div>
+      <div class="mut mt-stats"></div><label class="chk"><input type="radio" name="mt-mode" disabled> Энэ горимыг сонгох</label>`;
+    row.querySelector("b").textContent = MIC_NAMES[id];
+    const recB = row.querySelector(".mt-rec"), playB = row.querySelector(".play"), out = row.querySelector(".mt-stats"), rad = row.querySelector("input");
+    recB.textContent = MT_REC;
+    if (id === chosen) { rad.disabled = false; rad.checked = true; }
+    const finishTake = async () => {
+      S.autoCb = null;
+      if (!mtBusy) return;
+      recB.disabled = true;
+      await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
+      mtBusy = null; S.rec = false;
+      const blocks = pickChannel(S.chunks), rate = S.ctx.sampleRate;
+      const all = new Float32Array(blocks.reduce((n, b) => n + b.length, 0));
+      let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
+      row.blob = wavBlob(blocks, rate);
+      const a = analyse(all, rate); out.className = "mt-stats " + a.cls; out.textContent = a.text;
+      document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = false; b.classList.remove("on"); });
+      recB.textContent = MT_AGAIN; playB.disabled = false; $("back-btn").disabled = false;
+      rad.disabled = false;
+      $("mic-status").textContent = "▶ дарж сонсоод, хамгийн цэвэр сонсогдсон горимынхаа дугуйг сонгоорой.";
+    };
+    recB.onclick = async () => {
+      if (mtBusy && mtBusy !== id) return;
+      if (mtBusy) return finishTake();
+      stopPlay();
+      try { await openStream(id); } catch (e) { $("mic-status").innerHTML = '<span class="bad">Микрофон ашиглах зөвшөөрөл өгнө үү.</span>'; return; }
+      S.chunks = [];
+      S.rec = true; S.autoCb = finishTake; S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
+      mtBusy = id; recB.textContent = MT_STOP; recB.classList.add("on"); $("back-btn").disabled = true;
+      document.querySelectorAll(".mt-rec").forEach(b => { b.disabled = b !== recB; });
+      $("mic-status").className = "status"; $("mic-status").textContent = "Бичиж байна… Өгүүлбэрээ уншаад «Зогсоох» дарна уу (чимээгүй болоход автоматаар зогсоно).";
+    };
+    playB.onclick = () => row.blob && play(row.blob, playB);
+    rad.onchange = () => {
+      if (!rad.checked) return;
+      localStorage.setItem("mnvoice_mic", id);
+      $("mt-current").textContent = "Энэ утас дээрх бичлэгийн горим: " + MIC_NAMES[id];
+      $("mt-next").disabled = false;
+      $("mic-status").className = "status ok"; $("mic-status").textContent = `«${MIC_NAMES[id]}» сонгогдлоо ✓ Одоо «Үргэлжлүүлэх ▶» дарж бичлэг эхлүүлээрэй.`;
+    };
+    box.append(row);
+  }
+}
+function mtContinue() {
+  if (mtBusy) return;  // a comparison take is still running: its stream must be released first
+  go("record");        // startRecordScreen -> ensureAudio opens the mic again in the picked mode
 }
 
 // ---------- recording loop ----------
@@ -355,6 +661,8 @@ async function load(i) {
   $("r-after").classList.toggle("hide", !S.cur.recorded); $("r-force").classList.add("hide"); $("r-next").classList.add("hide");
   $("r-status").className = "status"; $("r-status").textContent = S.cur.recorded ? "Энэ өгүүлбэр бичигдсэн. Дахин бичиж болно." : "Товчийг дараад уншаад, дуусмагц дахин дарна уу.";
   S.lastBlob = null;
+  syncFloatText();
+  if (!S.cur.recorded) armAutoRec();  // never auto-start over a take that already exists
 }
 function currentText() { return $("r-edit").classList.contains("hide") ? S.cur.text : $("r-edit").value.trim(); }
 function toggleEdit() { const e = $("r-edit"), t = $("r-text"); const show = e.classList.contains("hide"); e.classList.toggle("hide", !show); t.classList.toggle("hide", show); if (show) e.focus(); }
@@ -362,10 +670,16 @@ async function toggleRec() {
   await ensureAudio();
   const b = $("r-btn");
   if (!S.rec) {
+    clearAutoRec();  // a manual press wins over a pending auto start
     stopPlay(); // do not record the playback
+    if (autoAdv) { clearTimeout(autoAdv.t); autoAdv = null; }  // a new take cancels the pending auto-advance
     S.chunks = []; S.rec = true; b.classList.add("on"); b.textContent = "■ Зогсоох";
-    $("r-status").className = "status"; $("r-status").textContent = "Бичиж байна…"; S.t0 = Date.now();
+    S.autoCb = () => toggleRec(); S.voiceAt = S.recT0 = performance.now(); S.speechSeen = false;
+    $("back-btn").disabled = true;
+    $("r-status").className = "status"; $("r-status").textContent = "Бичиж байна… (чимээгүй болоход автоматаар зогсоно)"; S.t0 = Date.now();
   } else {
+    S.autoCb = null;
+    $("back-btn").disabled = false;
     await new Promise(r => setTimeout(r, 250));  // keep the tail of the last word
     S.rec = false; b.classList.remove("on"); b.textContent = "● Бичих";
     S.lastBlob = wavBlob(pickChannel(S.chunks), S.ctx.sampleRate); S.lastBlobIdx = S.idx; S.lastText = currentText();
@@ -377,8 +691,9 @@ async function upload(force) {
   const fd = new FormData();
   fd.append("token", S.token); fd.append("sentence_id", S.cur.id); fd.append("text", S.lastText);
   fd.append("force", force ? "1" : "0"); fd.append("file", S.lastBlob, S.cur.id + ".wav");
+  fd.append("gain", micGainVal());  // capture gain baked into this file: the server subtracts it before the noise gate
   const st = S.stream?.getAudioTracks()[0]?.getSettings?.() || {}; // for diagnosing devices (no ids)
-  fd.append("capture", `${S.capture || ""} track ${st.channelCount ?? "?"}ch ${st.sampleRate ?? "?"}Hz ns=${st.noiseSuppression} ec=${st.echoCancellation} agc=${st.autoGainControl}`);
+  fd.append("capture", `mode=${S.micMode} ${S.capture || ""} track ${st.channelCount ?? "?"}ch ${st.sampleRate ?? "?"}Hz ns=${st.noiseSuppression} ec=${st.echoCancellation} agc=${st.autoGainControl}`);
   try {
     const r = await api("api/upload", { method: "POST", body: fd });
     $("r-after").classList.remove("hide");
@@ -388,16 +703,57 @@ async function upload(force) {
       $("r-status").textContent = "Хадгаллаа ✓" + (warn.length ? " (" + warn.join(", ") + ")" : "");
       $("r-force").classList.add("hide");
       await refreshMe(); breakCheck();
-      if ($("r-auto").checked) setTimeout(() => { if (!S.rec && !playing) move(1); }, warn.length ? 1800 : 700);
+      if (S.lastBlob) play(S.lastBlob, $("r-play"));  // listen to the take right away
+      if ($("r-auto").checked) armAutoNext(warn.length ? 2200 : 1200);
       else $("r-next").classList.remove("hide"); // stay: listen first, then go on
     } else {
-      $("r-status").className = "status bad"; $("r-status").textContent = warn.join(" · ") + " — дахин бичнэ үү.";
-      $("r-force").classList.remove("hide");
+      $("r-status").className = "status bad";
+      if (r.issues.includes("noisy")) {  // noisy takes are never saved, so no "save anyway"
+        $("r-status").textContent = "Чимээ ихтэй бичлэгийг хадгалах боломжгүй. Нам гүм газар очоод дахин бичнэ үү.";
+        $("r-force").classList.add("hide");
+      } else {
+        $("r-status").textContent = warn.join(" · ") + " — дахин бичнэ үү.";
+        $("r-force").classList.remove("hide");
+      }
     }
   } catch (e) { $("r-status").className = "status bad"; $("r-status").textContent = "Илгээж чадсангүй: " + e.message; }
   $("r-btn").disabled = false;
 }
+// auto-advance after a saved take: the take plays on its own first, then a short rest before the
+// next sentence. Pressing record (or unchecking auto) during the rest cancels the advance.
+let autoAdv = null;
+function armAutoNext(rest) {
+  if (autoAdv) clearTimeout(autoAdv.t);
+  autoAdv = { t: null };
+  const waitPlay = () => {
+    if (!autoAdv) return;
+    if (playing || S.rec) { autoAdv.t = setTimeout(waitPlay, 250); return; }  // also waits for a manual replay
+    autoAdv.t = setTimeout(() => {
+      autoAdv = null;
+      if ($("r-auto").checked && !$("s-record").classList.contains("hide")) move(1);
+    }, rest);
+  };
+  waitPlay();
+}
 function forceSave() { if (S.lastBlob) upload(true); }
+// auto record start: when a new sentence appears the take starts on its own after a selectable
+// preparation delay; a manual start, navigation or unchecking cancels the countdown
+let autoRec = null;
+function clearAutoRec() { if (autoRec) { clearTimeout(autoRec.t); autoRec = null; } }
+function autoRecSecs() { return Math.min(15, Math.max(2, parseInt($("r-autorec-n").value, 10) || 4)); }
+function armAutoRec() {
+  clearAutoRec();
+  if (!$("r-autorec").checked || S.rec || $("s-record").classList.contains("hide")) return;
+  const tick = left => {
+    if (!autoRec) return;
+    if (!$("r-autorec").checked || S.rec || $("r-btn").disabled) { clearAutoRec(); return; }
+    if (left <= 0) { clearAutoRec(); toggleRec(); return; }
+    $("r-status").className = "status"; $("r-status").textContent = `Бэлдээрэй… автомат бичлэг ${left} секундэд эхэлнэ`;
+    autoRec.t = setTimeout(() => tick(left - 1), 1000);
+  };
+  autoRec = { t: null };
+  tick(autoRecSecs());
+}
 // ---------- listening back (one sound at a time; the button shows ⏸ while it plays) ----------
 let playing = null;
 function stopPlay() {
@@ -454,12 +810,25 @@ async function finish() {
   go("done");
 }
 document.addEventListener("keydown", e => {
-  if ($("s-record").classList.contains("hide") || e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
+  if ($("s-record").classList.contains("hide") || /TEXTAREA|INPUT|BUTTON|SELECT/.test(e.target.tagName)) return;
   if (e.code === "Space") { e.preventDefault(); toggleRec(); } else if (e.code === "ArrowRight") move(1); else if (e.code === "ArrowLeft") move(-1);
 });
 
 $("r-auto").checked = localStorage.getItem("mnvoice_auto") !== "0";
 $("r-auto").addEventListener("change", e => localStorage.setItem("mnvoice_auto", e.target.checked ? "1" : "0"));
+$("r-autorec").checked = localStorage.getItem("mnvoice_autorec") === "1";
+{ const n = parseInt(localStorage.getItem("mnvoice_autorec_n"), 10); $("r-autorec-n").value = n >= 2 && n <= 15 ? n : 4; }
+$("r-autorec-secs").classList.toggle("hide", !$("r-autorec").checked);
+$("r-autorec").addEventListener("change", e => {
+  localStorage.setItem("mnvoice_autorec", e.target.checked ? "1" : "0");
+  $("r-autorec-secs").classList.toggle("hide", !e.target.checked);
+  if (e.target.checked) armAutoRec();
+  else {
+    clearAutoRec();
+    if ($("r-status").textContent.startsWith("Бэлдээрэй")) $("r-status").textContent = "Товчийг дараад уншаад, дуусмагц дахин дарна уу.";
+  }
+});
+$("r-autorec-n").addEventListener("change", () => { const n = autoRecSecs(); $("r-autorec-n").value = n; localStorage.setItem("mnvoice_autorec_n", String(n)); });
 
 // ---------- start ----------
 (async () => {
@@ -471,6 +840,30 @@ $("r-auto").addEventListener("change", e => localStorage.setItem("mnvoice_auto",
     } catch (e) { localStorage.removeItem("mnvoice_token"); S.token = null; }
   }
   go("welcome");
+})();
+// floating back button: draggable, position remembered per phone; a quick tap still acts as a click
+(function () {
+  const b = $("back-btn");
+  const place = (x, y) => { b.style.left = x + "px"; b.style.top = y + "px"; b.style.right = "auto"; b.style.bottom = "auto"; };
+  try { const p = JSON.parse(localStorage.getItem("mnvoice_back_xy")); if (p) place(p.x, p.y); } catch (e) {}
+  let st = null;
+  b.addEventListener("pointerdown", e => {
+    st = { gx: e.clientX - b.offsetLeft, gy: e.clientY - b.offsetTop, sx: e.clientX, sy: e.clientY, moved: false };
+    b.setPointerCapture(e.pointerId);
+  });
+  b.addEventListener("pointermove", e => {
+    if (!st) return;
+    if (Math.abs(e.clientX - st.sx) + Math.abs(e.clientY - st.sy) > 8) st.moved = true;
+    place(Math.max(0, Math.min(innerWidth - b.offsetWidth, e.clientX - st.gx)),
+          Math.max(0, Math.min(innerHeight - b.offsetHeight, e.clientY - st.gy)));
+  });
+  b.addEventListener("pointerup", () => {
+    if (st && st.moved) {  // swallow the click that a drag ends with, and remember the spot
+      localStorage.setItem("mnvoice_back_xy", JSON.stringify({ x: b.offsetLeft, y: b.offsetTop }));
+      b.dataset.dragged = "1"; setTimeout(() => delete b.dataset.dragged, 200);
+    }
+    st = null;
+  });
 })();
 </script>
 </body>

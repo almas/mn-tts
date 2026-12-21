@@ -3,7 +3,7 @@ import csv, json, random, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tts"))
-from textnorm import normalize, split_sentences
+from textnorm import normalize, short_sentences, split_sentences
 
 cases = ["2026 онд 5 хүн ирсэн.", "Үнэ нь 15,000₮ буюу 12.5% өссөн.", "3-р сарын 8-нд 10:30 цагт уулзъя.",
          "1995 он, 100 хүн, 1000 төгрөг, 21 настай, 1 000 000", "МУИС болон NASA, УИХ, ОХУ-ын", "2026.12.17",
@@ -21,6 +21,6 @@ for _ in range(400):
     cases.append("".join(rnd.choice(pieces) for _ in range(rnd.randint(2, 12))))
 long = " ".join(cases[16:60])
 cases.append(long)
-exp = [{"in": c, "norm": normalize(c), "split": split_sentences(normalize(c))} for c in cases]
+exp = [{"in": c, "norm": normalize(c), "split": split_sentences(short_sentences(normalize(c)))} for c in cases]
 json.dump(exp, open(sys.argv[1], "w"), ensure_ascii=False)
 print(len(exp), "cases")
